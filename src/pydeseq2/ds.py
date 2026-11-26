@@ -407,6 +407,13 @@ class DeseqStats:
             )
 
         coeff_idx = self.LFC.columns.get_loc(coeff)
+        tested = np.flatnonzero(self.contrast_vector)
+        if len(tested) != 1 or tested[0] != coeff_idx or abs(np.asarray(self.contrast_vector)[coeff_idx]) != 1:
+            raise ValueError(
+                f"The coeff '{coeff}' does not match the contrast vector {self.contrast_vector}. "
+                "lfc_shrink can only shrink a single coefficient matching the tested contrast "
+                "(up to sign); set the reference level of the design to shrink a non-reference pair."
+            )
 
         design_matrix = self.design_matrix.values
         size = 1.0 / self.dds.var["dispersions"].to_numpy()
@@ -464,7 +471,7 @@ class DeseqStats:
 
         # Replace in results dataframe, if it exists
         if hasattr(self, "results_df"):
-            self.results_df["log2FoldChange"] = self.LFC.iloc[:, coeff_idx] / np.log(2)
+            self.results_df["log2FoldChange"] = (self.LFC @ self.contrast_vector) / np.log(2)
             self.results_df["lfcSE"] = self.SE / np.log(2)
             if not self.quiet:
                 print(f"Shrunk log2 fold change & Wald test p-value: {coeff}")

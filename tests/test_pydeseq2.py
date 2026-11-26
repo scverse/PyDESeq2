@@ -1014,6 +1014,43 @@ def test_write_h5ad(counts_df, metadata, tmp_path):
             assert adata.uns[key][coeff] == pytest.approx(dds.uns[key][coeff])
 
 
+def test_lfc_shrink_respects_contrast_vector(counts_df, metadata):
+    """Test that lfc_shrink honors contrast_vector sign for reversed 2-level contrasts and rejects mismatched contrasts."""
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
+    dds.deseq2()
+
+    ds_fwd = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
+    ds_fwd.summary()
+    ds_fwd.lfc_shrink(coeff="condition[T.B]")
+
+    ds_rev = DeseqStats(dds, contrast=["condition", "A", "B"], quiet=True)
+    ds_rev.summary()
+    ds_rev.lfc_shrink(coeff="condition[T.B]")
+
+    # Exact antisymmetry: LFC(A vs B) == -LFC(B vs A), and signs agree with Wald stat
+    np.testing.assert_allclose(
+        ds_rev.results_df["log2FoldChange"],
+        -ds_fwd.results_df["log2FoldChange"],
+        atol=1e-12,
+    )
+    sig = ds_rev.results_df["padj"] < 0.05
+    if sig.any():
+        assert (
+            np.sign(ds_rev.results_df.loc[sig, "log2FoldChange"])
+            == np.sign(ds_rev.results_df.loc[sig, "stat"])
+        ).all()
+
+    # Non-reference 3-level contrast must raise instead of silently overwriting C vs B with C vs A
+    meta3 = metadata.copy()
+    meta3.iloc[:6, meta3.columns.get_loc("condition")] = "C"
+    dds3 = DeseqDataSet(counts=counts_df, metadata=meta3, design="~condition", fit_type="mean", quiet=True)
+    dds3.deseq2()
+    ds_cb = DeseqStats(dds3, contrast=["condition", "C", "B"], quiet=True)
+    ds_cb.summary()
+    with pytest.raises(ValueError, match="does not match the contrast vector"):
+        ds_cb.lfc_shrink(coeff="condition[T.C]")
+
+
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
     # check that the same p-values are NaN
     assert (py_res.pvalue.isna() == r_res.pvalue.isna()).all()
