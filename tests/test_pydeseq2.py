@@ -1014,6 +1014,80 @@ def test_write_h5ad(counts_df, metadata, tmp_path):
             assert adata.uns[key][coeff] == pytest.approx(dds.uns[key][coeff])
 
 
+@pytest.mark.parametrize("alt_hypothesis", [None, "greater", "less", "greaterAbs", "lessAbs"])
+def test_wald_test_alt_hypothesis_contrast_invariance(counts_df, metadata, alt_hypothesis):
+    """Test that ~condition and ~0 + condition yield identical Wald stats/p-values for all alt_hypothesis values (Fixes #483)."""
+    res = []
+    for design in ("~condition", "~0 + condition"):
+        dds = DeseqDataSet(counts=counts_df, metadata=metadata, design=design, quiet=True)
+        dds.deseq2()
+        ds = DeseqStats(
+            dds,
+            contrast=["condition", "B", "A"],
+            lfc_null=0.5,
+            alt_hypothesis=alt_hypothesis,
+            quiet=True,
+        )
+        ds.summary()
+        res.append(ds.results_df)
+
+    np.testing.assert_allclose(res[0]["stat"], res[1]["stat"], rtol=1e-4, atol=1e-5)
+    np.testing.assert_allclose(res[0]["pvalue"], res[1]["pvalue"], rtol=1e-4, atol=1e-6)
+
+
+def test_wald_test_reversed_contrast_symmetry(counts_df, metadata):
+    """Test that reversed 2-level contrast A vs B (greater, lfc_null=0.5) matches B vs A (less, lfc_null=-0.5)."""
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
+    dds.deseq2()
+
+    ds_rev = DeseqStats(
+        dds, contrast=["condition", "A", "B"], lfc_null=0.5, alt_hypothesis="greater", quiet=True
+    )
+    ds_rev.summary()
+
+    ds_fwd = DeseqStats(
+        dds, contrast=["condition", "B", "A"], lfc_null=-0.5, alt_hypothesis="less", quiet=True
+    )
+    ds_fwd.summary()
+
+    np.testing.assert_allclose(ds_rev.results_df["stat"], -ds_fwd.results_df["stat"], atol=1e-12)
+    np.testing.assert_allclose(ds_rev.results_df["pvalue"], ds_fwd.results_df["pvalue"], atol=1e-12)
+
+
+def test_wald_test_pairwise_contrast_lfc_null():
+    """Test that pairwise non-reference contrast C vs B applies lfc_null to contrast @ lfc instead of cancelling."""
+    rng = np.random.default_rng(7)
+    n_per_group = 6
+    n_genes = 30
+    # Group A: 100, Group B: 400 (B vs A = +2.0), Group C: 565 (C vs A = +2.5, so C vs B = +0.5 < lfc_null = 1.5)
+    disp = 0.05
+    r = 1.0 / disp
+    counts = np.vstack(
+        [
+            rng.negative_binomial(r, r / (r + 100.0), size=(n_per_group, n_genes)),
+            rng.negative_binomial(r, r / (r + 400.0), size=(n_per_group, n_genes)),
+            rng.negative_binomial(r, r / (r + 565.0), size=(n_per_group, n_genes)),
+        ]
+    )
+    samples = [f"S{i}" for i in range(3 * n_per_group)]
+    genes = [f"G{i}" for i in range(n_genes)]
+    counts_df = pd.DataFrame(counts, index=samples, columns=genes)
+    metadata = pd.DataFrame(
+        {"condition": ["A"] * n_per_group + ["B"] * n_per_group + ["C"] * n_per_group},
+        index=samples,
+    )
+
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", fit_type="mean", quiet=True)
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "C", "B"], lfc_null=1.5, alt_hypothesis="greater", quiet=True)
+    ds.summary()
+
+    # Every gene has true C vs B ~= +0.5 < lfc_null = 1.5, so stat must be 0 and pvalue == 0.5
+    assert (ds.results_df["log2FoldChange"] < 1.5).all()
+    assert (ds.results_df["stat"] == 0.0).all()
+    np.testing.assert_allclose(ds.results_df["pvalue"], 0.5, atol=1e-12)
+
+
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
     # check that the same p-values are NaN
     assert (py_res.pvalue.isna() == r_res.pvalue.isna()).all()
