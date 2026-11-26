@@ -1006,14 +1006,15 @@ class DeseqDataSet(ad.AnnData):
 
         # Take into account whether we already replaced outliers
         if self.refit_cooks and (self.var["refitted"].sum() > 0) and "replace_cooks" in self.layers.keys():
-            cooks_outlier = (self.layers["replace_cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
-
+            cooks_layer = self.layers["replace_cooks"]
         else:
-            cooks_outlier = (self.layers["cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
+            cooks_layer = self.layers["cooks"]
+
+        cooks_outlier = (cooks_layer[use_for_max, :] > cooks_cutoff).any(axis=0)
 
         design_matrix = self.obsm["design_matrix"]
         if design_matrix.shape[1] == 2 and len(design_matrix.value_counts()) == 2:
-            pos = self.layers["cooks"][:, cooks_outlier].argmax(0)
+            pos = cooks_layer[:, cooks_outlier].argmax(0)
             cooks_outlier[cooks_outlier] = (
                 self.X[:, cooks_outlier] > self.X[:, cooks_outlier][pos, np.arange(len(pos))]
             ).sum(axis=0) < 3

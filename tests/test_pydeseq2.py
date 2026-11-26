@@ -1014,6 +1014,50 @@ def test_write_h5ad(counts_df, metadata, tmp_path):
             assert adata.uns[key][coeff] == pytest.approx(dds.uns[key][coeff])
 
 
+def test_cooks_outlier_argmax_uses_replace_cooks():
+    """Test that cooks_outlier uses replace_cooks (not pre-replacement cooks) for argmax exemption in asymmetric designs."""
+    rng = np.random.default_rng(123)
+    n_a, n_b = 10, 4  # A is replaceable (>=7), B is non-replaceable (3..6)
+    n_genes = 40
+    disp = 0.05
+    r = 1.0 / disp
+    counts = np.vstack(
+        [
+            rng.negative_binomial(r, r / (r + 100.0), size=(n_a, n_genes)),
+            rng.negative_binomial(r, r / (r + 100.0), size=(n_b, n_genes)),
+        ]
+    )
+    # Construct gene0 with:
+    # - A0 = 100,000 (replaced in A since n_a >= 7 -> replace_cooks in A becomes 0.0)
+    # - B0 = 1,500 (non-replaceable outlier in B -> replace_cooks in B exceeds cutoff)
+    # - 3 other A samples at 2000, 2100, 2200 (> 1500), so gene0 qualifies for >=3-higher exemption
+    counts[:, 0] = 100
+    counts[0, 0] = 100000
+    counts[1:4, 0] = [2000, 2100, 2200]
+    counts[n_a, 0] = 1500
+
+    samples = [f"A{i}" for i in range(n_a)] + [f"B{i}" for i in range(n_b)]
+    genes = [f"G{i}" for i in range(n_genes)]
+    counts_df = pd.DataFrame(counts, index=samples, columns=genes)
+    metadata = pd.DataFrame({"condition": ["A"] * n_a + ["B"] * n_b}, index=samples)
+
+    dds = DeseqDataSet(
+        counts=counts_df, metadata=metadata, design="~condition", fit_type="mean", refit_cooks=True, quiet=True
+    )
+    dds.deseq2()
+    assert bool(dds.var.loc["G0", "refitted"])
+    assert "replace_cooks" in dds.layers
+    # Confirm B0 still exceeds cooks_cutoff in replace_cooks so exemption logic is exercised
+    assert dds.layers["replace_cooks"][:, 0].argmax() == n_a
+    # Pre-replacement cooks had argmax at A0 (100,000), which broke the exemption before this fix
+    assert dds.layers["cooks"][:, 0].argmax() == 0
+
+    ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
+    ds.summary()
+    assert not bool(dds.cooks_outlier().loc["G0"])
+    assert np.isfinite(ds.results_df.loc["G0", "pvalue"])
+
+
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
     # check that the same p-values are NaN
     assert (py_res.pvalue.isna() == r_res.pvalue.isna()).all()
