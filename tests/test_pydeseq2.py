@@ -1027,14 +1027,18 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
             rng.negative_binomial(r, r / (r + 100.0), size=(n_b, n_genes)),
         ]
     )
-    # Construct gene0 with:
-    # - A0 = 100,000 (replaced in A since n_a >= 7 -> replace_cooks in A becomes 0.0)
+    # Construct G0 (3 surviving higher A counts -> exempt) and G1 (only 2 surviving higher A counts -> filtered):
+    # - A0 = 100,000 (replaced in A since n_a >= 7 -> replace_cooks in A becomes 0.0, replaced count << 1,500)
     # - B0 = 1,500 (non-replaceable outlier in B -> replace_cooks in B exceeds cutoff)
-    # - 3 other A samples at 2000, 2100, 2200 (> 1500), so gene0 qualifies for >=3-higher exemption
     counts[:, 0] = 100
     counts[0, 0] = 100000
-    counts[1:4, 0] = [2000, 2100, 2200]
+    counts[1:4, 0] = [2000, 2100, 2200]  # 3 surviving samples > 1,500 -> exempt
     counts[n_a, 0] = 1500
+
+    counts[:, 1] = 100
+    counts[0, 1] = 100000  # replaced down below 1,500; must NOT cast a false 3rd vote
+    counts[1:3, 1] = [2000, 2100]  # only 2 surviving samples > 1,500 -> must be filtered
+    counts[n_a, 1] = 1500
 
     samples = [f"A{i}" for i in range(n_a)] + [f"B{i}" for i in range(n_b)]
     genes = [f"G{i}" for i in range(n_genes)]
@@ -1046,16 +1050,22 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
     )
     dds.deseq2()
     assert bool(dds.var.loc["G0", "refitted"])
+    assert bool(dds.var.loc["G1", "refitted"])
     assert "replace_cooks" in dds.layers
-    # Confirm B0 still exceeds cooks_cutoff in replace_cooks so exemption logic is exercised
+    # Confirm B0 exceeds cooks_cutoff in replace_cooks for both genes
     assert dds.layers["replace_cooks"][:, 0].argmax() == n_a
-    # Pre-replacement cooks had argmax at A0 (100,000), which broke the exemption before this fix
+    assert dds.layers["replace_cooks"][:, 1].argmax() == n_a
+    # Pre-replacement cooks had argmax at A0 (100,000)
     assert dds.layers["cooks"][:, 0].argmax() == 0
 
     ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
     ds.summary()
+    # G0 has 3 surviving counts > 1,500 -> exempt (finite pvalue)
     assert not bool(dds.cooks_outlier().loc["G0"])
     assert np.isfinite(ds.results_df.loc["G0", "pvalue"])
+    # G1 has only 2 surviving counts > 1,500 (replaced A0 cannot vote) -> filtered (NaN pvalue)
+    assert bool(dds.cooks_outlier().loc["G1"])
+    assert np.isnan(ds.results_df.loc["G1", "pvalue"])
 
 
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
