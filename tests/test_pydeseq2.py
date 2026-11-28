@@ -1079,13 +1079,21 @@ def test_wald_test_pairwise_contrast_lfc_null():
 
     dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", fit_type="mean", quiet=True)
     dds.deseq2()
-    ds = DeseqStats(dds, contrast=["condition", "C", "B"], lfc_null=1.5, alt_hypothesis="greater", quiet=True)
-    ds.summary()
 
-    # Every gene has true C vs B ~= +0.5 < lfc_null = 1.5, so stat must be 0 and pvalue == 0.5
-    assert (ds.results_df["log2FoldChange"] < 1.5).all()
-    assert (ds.results_df["stat"] == 0.0).all()
-    np.testing.assert_allclose(ds.results_df["pvalue"], 0.5, atol=1e-12)
+    # Every gene has true C vs B ~= +0.5 < lfc_null = 1.5:
+    # 1) Under alt_hypothesis=None, stat must equal (LFC - lfc_null) / lfcSE < 0 (on main, lfc_null cancels -> stat > 0)
+    ds_none = DeseqStats(dds, contrast=["condition", "C", "B"], lfc_null=1.5, alt_hypothesis=None, quiet=True)
+    ds_none.summary()
+    assert (ds_none.results_df["log2FoldChange"] < 1.5).all()
+    expected_stat = (ds_none.results_df["log2FoldChange"] - 1.5) / ds_none.results_df["lfcSE"]
+    np.testing.assert_allclose(ds_none.results_df["stat"], expected_stat, rtol=1e-6, atol=1e-8)
+    assert (ds_none.results_df["stat"] < -1.0).all()
+
+    # 2) Under alt_hypothesis="greaterAbs", |C vs B| < 1.5 must give exact stat == 0.0 and pvalue == 1.0
+    ds_ga = DeseqStats(dds, contrast=["condition", "C", "B"], lfc_null=1.5, alt_hypothesis="greaterAbs", quiet=True)
+    ds_ga.summary()
+    assert (ds_ga.results_df["stat"] == 0.0).all()
+    np.testing.assert_allclose(ds_ga.results_df["pvalue"], 1.0, atol=1e-12)
 
 
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
