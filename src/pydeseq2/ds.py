@@ -392,10 +392,16 @@ class DeseqStats:
         """
         if coeff is None:
             tested = np.flatnonzero(self.contrast_vector)
-            if len(tested) != 1 or np.asarray(self.contrast_vector)[tested[0]] != 1:
+            if len(tested) != 1:
                 raise ValueError(
-                    "The contrast is not a single LFC coefficient, please provide coeff "
-                    "or set the reference level of the design, e.g. with '~C(condition, contr.treatment(base=\"B\"))'."
+                    "The contrast is not a single LFC coefficient; set the reference level of the design, "
+                    "e.g. with '~C(condition, contr.treatment(base=\"B\"))', to shrink a non-reference pair."
+                )
+            if np.asarray(self.contrast_vector)[tested[0]] != 1:
+                raise ValueError(
+                    "The contrast is reversed relative to the design reference level; "
+                    f"pass coeff='{self.LFC.columns[tested[0]]}' explicitly or set the reference level "
+                    "of the design, e.g. with '~C(condition, contr.treatment(base=\"B\"))'."
                 )
             coeff = self.LFC.columns[tested[0]]
         if coeff not in self.LFC.columns:
