@@ -123,6 +123,126 @@ def test_size_factors_control_genes(counts_df, metadata):
     )
 
 
+def test_size_factors_control_genes_iterative():
+    """Test that iterative size factors honor control_genes (issue #560).
+
+    The control genes encode known size factors s = [1, 1, 1, 1, 3, 3, 3, 3]
+    (the last four samples are sequenced 3x deeper), so both the ratio and the
+    iterative methods must recover s / geomean(s) instead of the uncontrolled
+    fit.
+    """
+    s = np.array([1.0, 1.0, 1.0, 1.0, 3.0, 3.0, 3.0, 3.0])
+    counts = pd.DataFrame(
+        np.hstack(
+            [
+                # control genes: exactly proportional to s, so they pin down
+                # the size factors with no ambiguity
+                np.tile([50.0, 60.0, 70.0, 80.0, 90.0], (8, 1)) * s[:, None],
+                # target genes: same 3x depth ratio but with within-group
+                # noise, so dispersion estimation stays non-degenerate
+                np.array(
+                    [
+                        [10, 22, 33, 41, 52, 61, 74, 79],
+                        [24, 15, 36, 27, 68, 43, 104, 83],
+                        [14, 26, 21, 31, 44, 77, 61, 91],
+                        [31, 17, 44, 23, 92, 53, 128, 71],
+                        [11, 17, 29, 46, 35, 49, 86, 135],
+                        [26, 36, 44, 14, 78, 108, 133, 43],
+                        [19, 23, 37, 25, 55, 67, 116, 77],
+                        [41, 27, 51, 37, 122, 83, 158, 109],
+                    ]
+                ),
+            ]
+        ),
+        columns=[f"ctrl{i}" for i in range(5)] + [f"g{i}" for i in range(8)],
+        index=[f"s{i}" for i in range(8)],
+    )
+    metadata = pd.DataFrame(
+        {"condition": ["A", "A", "A", "A", "B", "B", "B", "B"]}, index=counts.index
+    )
+    expected = s / np.exp(np.log(s).mean())
+
+    dds = DeseqDataSet(
+        counts=counts,
+        metadata=metadata,
+        design="~condition",
+        control_genes=[f"ctrl{i}" for i in range(5)],
+    )
+
+    dds.fit_size_factors()
+    np.testing.assert_array_almost_equal(dds.obs["size_factors"], expected, decimal=4)
+
+    dds.fit_size_factors(fit_type="iterative")
+    np.testing.assert_array_almost_equal(dds.obs["size_factors"], expected, decimal=3)
+
+
+def test_size_factors_control_genes_ratio_fallback():
+    """Test that the ratio->iterative fallback honors control_genes (issue #560).
+
+    Every gene contains a zero, so the ratio method falls back to the iterative
+    fit; the fallback must restrict that fit to the control genes, exactly like
+    an explicit ``fit_type="iterative"`` call, and must differ from the
+    uncontrolled fit.
+    """
+    counts = pd.DataFrame(
+        {
+            "ctrl1": [50, 60, 70, 80, 0, 180, 210, 240],
+            "ctrl2": [60, 50, 80, 0, 180, 150, 240, 210],
+            "ctrl3": [70, 80, 0, 60, 210, 240, 150, 180],
+            "g1": [10, 20, 30, 40, 0, 60, 70, 80],
+            "g2": [20, 30, 0, 40, 60, 70, 80, 10],
+            "g3": [30, 0, 30, 40, 90, 0, 90, 120],
+            "g4": [0, 20, 30, 40, 0, 60, 70, 80],
+            "g5": [10, 20, 30, 0, 30, 60, 70, 0],
+        },
+        index=[f"s{i}" for i in range(8)],
+    )
+    metadata = pd.DataFrame(
+        {"condition": ["A", "A", "A", "A", "B", "B", "B", "B"]}, index=counts.index
+    )
+
+    dds = DeseqDataSet(
+        counts=counts,
+        metadata=metadata,
+        design="~condition",
+        control_genes=["ctrl1", "ctrl2", "ctrl3"],
+    )
+    with pytest.warns(UserWarning, match="Switching to iterative mode"):
+        dds.fit_size_factors()
+    sf_fallback = dds.obs["size_factors"].to_numpy().copy()
+
+    dds.fit_size_factors(fit_type="iterative")
+    np.testing.assert_array_equal(dds.obs["size_factors"], sf_fallback)
+
+    # The uncontrolled fit must give different size factors.
+    dds.control_genes = None
+    dds.fit_size_factors(fit_type="iterative")
+    assert not np.allclose(dds.obs["size_factors"], sf_fallback)
+
+
+def test_size_factors_iterative_all_zero_control_genes():
+    """Test that all-zero control genes raise a clear error in iterative mode."""
+    counts = pd.DataFrame(
+        {
+            "ctrl1": [0, 0, 0, 0],
+            "ctrl2": [0, 0, 0, 0],
+            "g1": [10, 20, 30, 40],
+            "g2": [20, 30, 10, 40],
+        },
+        index=[f"s{i}" for i in range(4)],
+    )
+    metadata = pd.DataFrame({"condition": ["A", "A", "B", "B"]}, index=counts.index)
+
+    dds = DeseqDataSet(
+        counts=counts,
+        metadata=metadata,
+        design="~condition",
+        control_genes=["ctrl1", "ctrl2"],
+    )
+    with pytest.raises(ValueError, match="No control gene has non-zero counts"):
+        dds.fit_size_factors(fit_type="iterative")
+
+
 def test_deseq_independent_filtering_parametric_fit(counts_df, metadata, tol=0.02):
     """Test that the outputs of the DESeq2 function match those of the original R package, up to a tolerance in relative error."""
 

@@ -590,7 +590,7 @@ class DeseqDataSet(ad.AnnData):
             _control_mask = np.ones(self.X.shape[1], dtype=bool)
 
         if fit_type == "iterative":
-            self._fit_iterate_size_factors()
+            self._fit_iterate_size_factors(control_mask=_control_mask)
 
         elif fit_type == "poscounts":
             # Calculate logcounts for x > 0 and take the mean for each gene
@@ -626,7 +626,7 @@ class DeseqDataSet(ad.AnnData):
                 UserWarning,
                 stacklevel=2,
             )
-            self._fit_iterate_size_factors()
+            self._fit_iterate_size_factors(control_mask=_control_mask)
 
         elif self.X is not None:
             self.logmeans, self.filtered_genes = deseq2_norm_fit(
@@ -1426,7 +1426,9 @@ class DeseqDataSet(ad.AnnData):
         for col in np.where(self.var["refitted"])[0]:
             self.layers["replace_cooks"][self.obs["replaceable"], col] = 0.0
 
-    def _fit_iterate_size_factors(self, niter: int = 10, quant: float = 0.95) -> None:
+    def _fit_iterate_size_factors(
+        self, niter: int = 10, quant: float = 0.95, control_mask: np.ndarray | None = None
+    ) -> None:
         """
         Fit size factors using the ``iterative`` method.
 
@@ -1438,6 +1440,9 @@ class DeseqDataSet(ad.AnnData):
             Maximum number of iterations to perform.
         quant
             Quantile value at which negative likelihood is cut in the optimization.
+        control_mask
+            Boolean mask over genes restricting the size factor fit to control
+            genes. If None (default), all genes are used.
 
         """
         # Initialize size factors and normed counts fields
@@ -1461,6 +1466,19 @@ class DeseqDataSet(ad.AnnData):
         for i in range(niter):
             # Estimate dispersions based on current size factors
             self.fit_genewise_dispersions()
+
+            # Restrict the genes contributing to the size factor fit to the
+            # control genes, if any were provided
+            if control_mask is not None and not control_mask.all():
+                iter_gene_mask = control_mask & self.var["non_zero"].to_numpy()
+                if not iter_gene_mask.any():
+                    raise ValueError(
+                        "No control gene has non-zero counts, "
+                        "cannot fit iterative size factors."
+                    )
+            else:
+                iter_gene_mask = self.var["non_zero"].to_numpy()
+            iter_gene_idx = np.arange(self.n_vars)[iter_gene_mask]
 
             # Use a mean trend curve
             use_for_mean_genes = self.var_names[
@@ -1486,9 +1504,9 @@ class DeseqDataSet(ad.AnnData):
                 objective,
                 np.log(old_sf),
                 args=(
-                    self.X[:, self.non_zero_idx],
-                    self.layers["_mu_hat"][:, self.non_zero_idx] / old_sf.to_numpy()[:, None],
-                    self.var.loc[self.var["non_zero"], "dispersions"].to_numpy(),
+                    self.X[:, iter_gene_idx],
+                    self.layers["_mu_hat"][:, iter_gene_idx] / old_sf.to_numpy()[:, None],
+                    self.var.loc[iter_gene_mask, "dispersions"].to_numpy(),
                 ),
                 jac=True,
                 method="L-BFGS-B",
