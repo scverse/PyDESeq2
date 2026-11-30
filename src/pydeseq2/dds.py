@@ -1472,10 +1472,7 @@ class DeseqDataSet(ad.AnnData):
             if control_mask is not None and not control_mask.all():
                 iter_gene_mask = control_mask & self.var["non_zero"].to_numpy()
                 if not iter_gene_mask.any():
-                    raise ValueError(
-                        "No control gene has non-zero counts, "
-                        "cannot fit iterative size factors."
-                    )
+                    raise ValueError("No control gene has non-zero counts, cannot fit iterative size factors.")
             else:
                 iter_gene_mask = self.var["non_zero"].to_numpy()
             iter_gene_idx = np.arange(self.n_vars)[iter_gene_mask]

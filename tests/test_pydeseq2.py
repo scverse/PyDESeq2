@@ -157,9 +157,7 @@ def test_size_factors_control_genes_iterative():
         columns=[f"ctrl{i}" for i in range(5)] + [f"g{i}" for i in range(8)],
         index=[f"s{i}" for i in range(8)],
     )
-    metadata = pd.DataFrame(
-        {"condition": ["A", "A", "A", "A", "B", "B", "B", "B"]}, index=counts.index
-    )
+    metadata = pd.DataFrame({"condition": ["A", "A", "A", "A", "B", "B", "B", "B"]}, index=counts.index)
     expected = s / np.exp(np.log(s).mean())
 
     dds = DeseqDataSet(
@@ -197,9 +195,7 @@ def test_size_factors_control_genes_ratio_fallback():
         },
         index=[f"s{i}" for i in range(8)],
     )
-    metadata = pd.DataFrame(
-        {"condition": ["A", "A", "A", "A", "B", "B", "B", "B"]}, index=counts.index
-    )
+    metadata = pd.DataFrame({"condition": ["A", "A", "A", "A", "B", "B", "B", "B"]}, index=counts.index)
 
     dds = DeseqDataSet(
         counts=counts,
