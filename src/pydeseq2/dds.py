@@ -1005,11 +1005,7 @@ class DeseqDataSet(ad.AnnData):
         # maximum cooks sample, don't count this gene as an outlier.
 
         # Take into account whether we already replaced outliers
-        use_replaced = (
-            self.refit_cooks
-            and (self.var["refitted"].sum() > 0)
-            and "replace_cooks" in self.layers.keys()
-        )
+        use_replaced = self.refit_cooks and (self.var["refitted"].sum() > 0) and "replace_cooks" in self.layers.keys()
         cooks_layer = self.layers["replace_cooks"] if use_replaced else self.layers["cooks"]
         cooks_outlier = (cooks_layer[use_for_max, :] > cooks_cutoff).any(axis=0)
 
@@ -1019,13 +1015,10 @@ class DeseqDataSet(ad.AnnData):
             if use_replaced:
                 outlier_names = self.var_names[cooks_outlier]
                 refit_mask = outlier_names.isin(self.counts_to_refit.var_names)
-                if refit_mask.any():
-                    refit_cols = self.counts_to_refit.var_names.get_indexer(outlier_names[refit_mask])
-                    counts_outlier[:, refit_mask] = self.counts_to_refit.X[:, refit_cols]
+                refit_cols = self.counts_to_refit.var_names.get_indexer(outlier_names[refit_mask])
+                counts_outlier[:, refit_mask] = cast(np.ndarray, self.counts_to_refit.X)[:, refit_cols]
             pos = cooks_layer[:, cooks_outlier].argmax(0)
-            cooks_outlier[cooks_outlier] = (
-                counts_outlier > counts_outlier[pos, np.arange(len(pos))]
-            ).sum(axis=0) < 3
+            cooks_outlier[cooks_outlier] = (counts_outlier > counts_outlier[pos, np.arange(len(pos))]).sum(axis=0) < 3
 
         if self.low_memory:
             del self.layers["cooks"]

@@ -1040,6 +1040,10 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
     counts[1:3, 1] = [2000, 2100]  # only 2 surviving samples > 1,500 -> must be filtered
     counts[n_a, 1] = 1500
 
+    # G2: becomes all-zero after outlier replacement (excluded from counts_to_refit)
+    counts[:, 2] = 0
+    counts[0, 2] = 100000
+
     samples = [f"A{i}" for i in range(n_a)] + [f"B{i}" for i in range(n_b)]
     genes = [f"G{i}" for i in range(n_genes)]
     counts_df = pd.DataFrame(counts, index=samples, columns=genes)
@@ -1051,6 +1055,8 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
     dds.deseq2()
     assert bool(dds.var.loc["G0", "refitted"])
     assert bool(dds.var.loc["G1", "refitted"])
+    assert not bool(dds.var.loc["G2", "refitted"])
+    assert "G2" in dds.new_all_zeroes_genes
     assert "replace_cooks" in dds.layers
     # Confirm B0 exceeds cooks_cutoff in replace_cooks for both genes
     assert dds.layers["replace_cooks"][:, 0].argmax() == n_a
@@ -1066,6 +1072,29 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
     # G1 has only 2 surviving counts > 1,500 (replaced A0 cannot vote) -> filtered (NaN pvalue)
     assert bool(dds.cooks_outlier().loc["G1"])
     assert np.isnan(ds.results_df.loc["G1", "pvalue"])
+    # G2 (new_all_zeroes, absent from counts_to_refit) handled cleanly without indexing errors
+    assert bool(dds.cooks_outlier().loc["G2"])
+    assert np.isnan(ds.results_df.loc["G2", "pvalue"])
+
+    # Also verify empty refit_mask path (refitted G0 has no remaining outlier; only G2 new_all_zeroes remains)
+    counts_only_zero = counts.copy()
+    counts_only_zero[:, 0] = 100
+    counts_only_zero[0, 0] = 100000
+    counts_only_zero[:, 1] = 100
+    dds_empty_refit = DeseqDataSet(
+        counts=pd.DataFrame(counts_only_zero, index=samples, columns=genes),
+        metadata=metadata,
+        design="~condition",
+        fit_type="mean",
+        refit_cooks=True,
+        quiet=True,
+    )
+    dds_empty_refit.deseq2()
+    assert bool(dds_empty_refit.var.loc["G0", "refitted"])
+    assert "G2" in dds_empty_refit.new_all_zeroes_genes
+    co_empty = dds_empty_refit.cooks_outlier()
+    assert not bool(co_empty.loc["G0"])
+    assert bool(co_empty.loc["G2"])
 
 
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
