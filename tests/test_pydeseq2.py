@@ -1015,27 +1015,34 @@ def test_write_h5ad(counts_df, metadata, tmp_path):
 
 
 def test_lfc_shrink_respects_contrast_vector(counts_df, metadata):
-    """Test that lfc_shrink honors contrast_vector sign for reversed 2-level contrasts and rejects mismatched contrasts."""
+    """Test that lfc_shrink validates explicit coeff against contrast_vector (matching #544 reference-level rules)."""
     dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
     dds.deseq2()
 
+    # Forward reference-level contrast with explicit coeff matches coeff=None
     ds_fwd = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
     ds_fwd.summary()
     ds_fwd.lfc_shrink(coeff="condition[T.B]")
 
+    # Reversed 2-level contrast ([0, -1]) must raise for both coeff=None and explicit coeff (per #544)
     ds_rev = DeseqStats(dds, contrast=["condition", "A", "B"], quiet=True)
     ds_rev.summary()
-    ds_rev.lfc_shrink(coeff="condition[T.B]")
+    with pytest.raises(ValueError, match="reference level") as exc_rev_none:
+        ds_rev.lfc_shrink()
+    assert "please provide coeff" not in str(exc_rev_none.value)
+    with pytest.raises(ValueError, match="does not match the contrast vector") as exc_rev:
+        ds_rev.lfc_shrink(coeff="condition[T.B]")
+    assert "\n" not in str(exc_rev.value)
 
-    # Exact antisymmetry: LFC(A vs B) == -LFC(B vs A), and signs agree with Wald stat
-    np.testing.assert_allclose(
-        ds_rev.results_df["log2FoldChange"],
-        -ds_fwd.results_df["log2FoldChange"],
-        atol=1e-12,
+    # Re-leveling the design baseline to B allows shrinking A vs B with explicit coeff
+    dds_ref_b = DeseqDataSet(
+        counts=counts_df, metadata=metadata, design='~C(condition, contr.treatment(base="B"))', quiet=True
     )
-    sig = ds_rev.results_df["padj"] < 0.05
-    assert sig.any()
-    assert (np.sign(ds_rev.results_df.loc[sig, "log2FoldChange"]) == np.sign(ds_rev.results_df.loc[sig, "stat"])).all()
+    dds_ref_b.deseq2()
+    ds_ref_b = DeseqStats(dds_ref_b, contrast=["condition", "A", "B"], quiet=True)
+    ds_ref_b.summary()
+    ds_ref_b.lfc_shrink(coeff="C(condition, contr.treatment(base='B'))[T.A]")
+    np.testing.assert_allclose(ds_ref_b.results_df["log2FoldChange"], -ds_fwd.results_df["log2FoldChange"], atol=1e-3)
 
     # Scaled single-coefficient contrasts must be rejected cleanly for both coeff=None and explicit coeff
     for scale in (2.0, -2.0):
@@ -1043,7 +1050,7 @@ def test_lfc_shrink_respects_contrast_vector(counts_df, metadata):
         ds_scaled.summary()
         with pytest.raises(ValueError, match="not a single LFC coefficient") as exc_none:
             ds_scaled.lfc_shrink()
-        assert "pass coeff=" not in str(exc_none.value)
+        assert "please provide coeff" not in str(exc_none.value)
         with pytest.raises(ValueError, match="does not match the contrast vector"):
             ds_scaled.lfc_shrink(coeff="condition[T.B]")
 
@@ -1056,7 +1063,7 @@ def test_lfc_shrink_respects_contrast_vector(counts_df, metadata):
     ds_cb.summary()
     with pytest.raises(ValueError, match="not a single LFC coefficient") as exc_cb_none:
         ds_cb.lfc_shrink()
-    assert "pass coeff=" not in str(exc_cb_none.value)
+    assert "please provide coeff" not in str(exc_cb_none.value)
     with pytest.raises(ValueError, match="does not match the contrast vector") as exc_cb:
         ds_cb.lfc_shrink(coeff="condition[T.C]")
     assert "\n" not in str(exc_cb.value)
