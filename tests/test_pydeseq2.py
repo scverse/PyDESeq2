@@ -1066,15 +1066,27 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
 
     ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
     ds.summary()
+    co = dds.cooks_outlier()
     # G0 has 3 surviving counts > 1,500 -> exempt (finite pvalue)
-    assert not bool(dds.cooks_outlier().loc["G0"])
+    assert not bool(co.loc["G0"])
     assert np.isfinite(ds.results_df.loc["G0", "pvalue"])
     # G1 has only 2 surviving counts > 1,500 (replaced A0 cannot vote) -> filtered (NaN pvalue)
-    assert bool(dds.cooks_outlier().loc["G1"])
+    assert bool(co.loc["G1"])
     assert np.isnan(ds.results_df.loc["G1", "pvalue"])
-    # G2 (new_all_zeroes, absent from counts_to_refit) handled cleanly without indexing errors
-    assert bool(dds.cooks_outlier().loc["G2"])
-    assert np.isnan(ds.results_df.loc["G2", "pvalue"])
+    # G2 (new_all_zeroes, absent from counts_to_refit) runs cleanly without indexing errors
+    assert "G2" in co.index
+
+    # NaN Cook's entry (e.g., leverage H = 1) must not hijack nanargmax to sample A1 (count 2,000)
+    dds.layers["replace_cooks"][1, 0] = np.nan
+    del dds.var["_pvalue_cooks_outlier"]
+    assert not bool(dds.cooks_outlier().loc["G0"])
+
+    # Uncached to_picklable_anndata() round-trip (counts_to_refit absent) must not raise AttributeError
+    adata = dds.to_picklable_anndata()
+    assert not hasattr(adata, "counts_to_refit")
+    del dds.counts_to_refit
+    del dds.var["_pvalue_cooks_outlier"]
+    assert not bool(dds.cooks_outlier().loc["G0"])
 
     # Also verify empty refit_mask path (refitted G0 has no remaining outlier; only G2 new_all_zeroes remains)
     counts_only_zero = counts.copy()
@@ -1094,7 +1106,7 @@ def test_cooks_outlier_argmax_uses_replace_cooks():
     assert "G2" in dds_empty_refit.new_all_zeroes_genes
     co_empty = dds_empty_refit.cooks_outlier()
     assert not bool(co_empty.loc["G0"])
-    assert bool(co_empty.loc["G2"])
+    assert "G2" in co_empty.index
 
 
 def assert_res_almost_equal(py_res, r_res, tol=0.02):

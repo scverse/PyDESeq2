@@ -1012,12 +1012,12 @@ class DeseqDataSet(ad.AnnData):
         design_matrix = self.obsm["design_matrix"]
         if design_matrix.shape[1] == 2 and len(design_matrix.value_counts()) == 2 and cooks_outlier.any():
             counts_outlier = np.array(self.X[:, cooks_outlier], copy=True)
-            if use_replaced:
+            if use_replaced and getattr(self, "counts_to_refit", None) is not None:
                 outlier_names = self.var_names[cooks_outlier]
                 refit_mask = outlier_names.isin(self.counts_to_refit.var_names)
                 refit_cols = self.counts_to_refit.var_names.get_indexer(outlier_names[refit_mask])
                 counts_outlier[:, refit_mask] = cast(np.ndarray, self.counts_to_refit.X)[:, refit_cols]
-            pos = cooks_layer[:, cooks_outlier].argmax(0)
+            pos = np.nanargmax(cooks_layer[:, cooks_outlier], axis=0)
             cooks_outlier[cooks_outlier] = (counts_outlier > counts_outlier[pos, np.arange(len(pos))]).sum(axis=0) < 3
 
         if self.low_memory:
