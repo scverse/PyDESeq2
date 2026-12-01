@@ -384,20 +384,21 @@ class DeseqStats:
         ----------
         coeff
             The LFC coefficient to shrink.
-            Must be one of the columns of the LFC matrix, which are relative to the reference level of each factor.
-            If None, the coefficient tested by ``contrast`` is shrunk, which requires ``contrast`` to be that coefficient alone, e.g. a level against the reference level of its factor.
+            Must be one of the columns of the LFC matrix, which are relative to the reference level of each factor, and must match the single coefficient tested by ``contrast`` (up to sign).
+            If None, the coefficient tested by ``contrast`` is shrunk, which requires ``contrast`` to be that coefficient alone (with weight ``+1``), e.g. a level against the reference level of its factor.
         adapt
             Whether to use the MLE estimates of LFC to adapt the prior.
             If False, the prior scale is set to 1.
         """
+        contrast_values = np.asarray(self.contrast_vector)
+        tested = np.flatnonzero(contrast_values)
         if coeff is None:
-            tested = np.flatnonzero(self.contrast_vector)
-            if len(tested) != 1:
+            if len(tested) != 1 or abs(contrast_values[tested[0]]) != 1:
                 raise ValueError(
                     "The contrast is not a single LFC coefficient; set the reference level of the design, "
                     "e.g. with '~C(condition, contr.treatment(base=\"B\"))', to shrink a non-reference pair."
                 )
-            if np.asarray(self.contrast_vector)[tested[0]] != 1:
+            if contrast_values[tested[0]] == -1:
                 raise ValueError(
                     "The contrast is reversed relative to the design reference level; "
                     f"pass coeff='{self.LFC.columns[tested[0]]}' explicitly or set the reference level "
@@ -413,10 +414,9 @@ class DeseqStats:
             )
 
         coeff_idx = self.LFC.columns.get_loc(coeff)
-        tested = np.flatnonzero(self.contrast_vector)
-        if len(tested) != 1 or tested[0] != coeff_idx or abs(np.asarray(self.contrast_vector)[coeff_idx]) != 1:
+        if len(tested) != 1 or tested[0] != coeff_idx or abs(contrast_values[coeff_idx]) != 1:
             raise ValueError(
-                f"The coeff '{coeff}' does not match the contrast vector {self.contrast_vector}. "
+                f"The coeff '{coeff}' does not match the contrast vector {contrast_values.tolist()}. "
                 "lfc_shrink can only shrink a single coefficient matching the tested contrast "
                 "(up to sign); set the reference level of the design to shrink a non-reference pair."
             )
