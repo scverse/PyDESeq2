@@ -1138,6 +1138,64 @@ def test_wald_test_scalar_contrast_direct(contrast, alt_hypothesis, lfc_null):
     assert pval == pytest.approx(exp_pval, abs=1e-12)
 
 
+@pytest.mark.parametrize("alt_hypothesis", [None, "greater", "less", "greaterAbs", "lessAbs"])
+def test_wald_test_nan_propagation_and_unused_coeff(counts_df, metadata, alt_hypothesis):
+    """Test that NaN LFC/SE propagates as NaN (all-zero genes) while NaN in zero-weight coefficients does not poison."""
+    design_matrix = np.array([[1.0, 0.0, 0.0]] * 5 + [[1.0, 1.0, 0.0]] * 5 + [[1.0, 0.0, 1.0]] * 5)
+    mu = np.full(15, 100.0)
+    ridge = np.diag([1e-6, 1e-6, 1e-6])
+    contrast = np.array([0.0, -1.0, 1.0])
+
+    # 1) Direct wald_test: all-NaN LFC/disp must propagate NaN stat and pvalue under every alt_hypothesis
+    pval_nan, stat_nan, se_nan = wald_test(
+        design_matrix=design_matrix,
+        disp=np.nan,
+        lfc=np.array([np.nan, np.nan, np.nan]),
+        mu=np.full(15, np.nan),
+        ridge_factor=ridge,
+        contrast=contrast,
+        lfc_null=0.5,
+        alt_hypothesis=alt_hypothesis,
+    )
+    assert np.isnan(stat_nan)
+    assert np.isnan(pval_nan)
+    assert np.isnan(se_nan)
+
+    # 2) Direct wald_test: NaN in zero-weight unused coefficient (index 0) must not poison finite contrast [0, -1, 1]
+    pval_clean, stat_clean, _ = wald_test(
+        design_matrix=design_matrix,
+        disp=0.1,
+        lfc=np.array([4.6, 2.0, 2.5]),
+        mu=mu,
+        ridge_factor=ridge,
+        contrast=contrast,
+        lfc_null=0.2,
+        alt_hypothesis=alt_hypothesis,
+    )
+    pval_unused_nan, stat_unused_nan, _ = wald_test(
+        design_matrix=design_matrix,
+        disp=0.1,
+        lfc=np.array([np.nan, 2.0, 2.5]),
+        mu=mu,
+        ridge_factor=ridge,
+        contrast=contrast,
+        lfc_null=0.2,
+        alt_hypothesis=alt_hypothesis,
+    )
+    assert stat_unused_nan == pytest.approx(stat_clean, abs=1e-12)
+    assert pval_unused_nan == pytest.approx(pval_clean, abs=1e-12)
+
+    # 3) End-to-end DeseqStats: an all-zero gene must yield stat=NaN and pvalue=NaN (not 0.0 / 0.5)
+    counts_with_zero = counts_df.copy()
+    counts_with_zero["zero_gene"] = 0
+    dds = DeseqDataSet(counts=counts_with_zero, metadata=metadata, design="~condition", quiet=True)
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "B", "A"], lfc_null=0.5, alt_hypothesis=alt_hypothesis, quiet=True)
+    ds.summary()
+    assert np.isnan(ds.results_df.loc["zero_gene", "stat"])
+    assert np.isnan(ds.results_df.loc["zero_gene", "pvalue"])
+
+
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
     # check that the same p-values are NaN
     assert (py_res.pvalue.isna() == r_res.pvalue.isna()).all()

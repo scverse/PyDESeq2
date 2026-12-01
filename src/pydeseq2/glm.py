@@ -236,27 +236,31 @@ def wald_test(
     Hc = H @ contrast
     # Evaluate standard error and Wald statistic
     wald_se: float = np.sqrt(Hc.T @ M @ Hc)
-    contrast_lfc: float = float(contrast @ lfc)
+    contrast_arr = np.asarray(contrast)
+    nz = contrast_arr != 0
+    contrast_lfc: float = float(contrast_arr[nz] @ lfc[nz])
 
     def greater(lfc_null):
-        stat = float(np.fmax((contrast_lfc - lfc_null) / wald_se, 0))
+        stat = float(np.maximum((contrast_lfc - lfc_null) / wald_se, 0))
         pval = norm.sf(stat)
         return stat, pval
 
     def less(lfc_null):
-        stat = float(np.fmin((contrast_lfc - lfc_null) / wald_se, 0))
+        stat = float(np.minimum((contrast_lfc - lfc_null) / wald_se, 0))
         pval = norm.sf(np.abs(stat))
         return stat, pval
 
     def greater_abs(lfc_null):
-        stat = float(np.sign(contrast_lfc) * np.fmax((np.abs(contrast_lfc) - lfc_null) / wald_se, 0))
+        stat = float(np.sign(contrast_lfc) * np.maximum((np.abs(contrast_lfc) - lfc_null) / wald_se, 0))
         pval = 2 * norm.sf(np.abs(stat))  # Only case where the test is two-tailed
         return stat, pval
 
     def less_abs(lfc_null):
         stat_above, pval_above = greater(-abs(lfc_null))
         stat_below, pval_below = less(abs(lfc_null))
-        return min(stat_above, stat_below, key=abs), max(pval_above, pval_below)
+        if np.isnan(stat_above) or np.isnan(stat_below):
+            return np.nan, np.nan
+        return min(stat_above, stat_below, key=abs), float(np.maximum(pval_above, pval_below))
 
     wald_statistic: float
     wald_p_value: float
