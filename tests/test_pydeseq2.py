@@ -6,12 +6,14 @@ import numpy as np
 import pandas as pd
 import pytest
 from formulaic import model_matrix
+from scipy.stats import norm
 
 import tests
 from pydeseq2.datasets import load_example_data
 from pydeseq2.dds import DeseqDataSet
 from pydeseq2.default_inference import DefaultInference
 from pydeseq2.ds import DeseqStats
+from pydeseq2.glm import wald_test
 from pydeseq2.preprocessing import deseq2_norm
 from pydeseq2.preprocessing import deseq2_norm_fit
 from pydeseq2.preprocessing import deseq2_norm_transform
@@ -1040,14 +1042,10 @@ def test_wald_test_reversed_contrast_symmetry(counts_df, metadata):
     dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
     dds.deseq2()
 
-    ds_rev = DeseqStats(
-        dds, contrast=["condition", "A", "B"], lfc_null=0.5, alt_hypothesis="greater", quiet=True
-    )
+    ds_rev = DeseqStats(dds, contrast=["condition", "A", "B"], lfc_null=0.5, alt_hypothesis="greater", quiet=True)
     ds_rev.summary()
 
-    ds_fwd = DeseqStats(
-        dds, contrast=["condition", "B", "A"], lfc_null=-0.5, alt_hypothesis="less", quiet=True
-    )
+    ds_fwd = DeseqStats(dds, contrast=["condition", "B", "A"], lfc_null=-0.5, alt_hypothesis="less", quiet=True)
     ds_fwd.summary()
 
     np.testing.assert_allclose(ds_rev.results_df["stat"], -ds_fwd.results_df["stat"], atol=1e-12)
@@ -1094,6 +1092,50 @@ def test_wald_test_pairwise_contrast_lfc_null():
     ds_ga.summary()
     assert (ds_ga.results_df["stat"] == 0.0).all()
     np.testing.assert_allclose(ds_ga.results_df["pvalue"], 1.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("contrast", [np.array([0.0, -1.0, 0.0]), np.array([0.0, -1.0, 1.0])])
+@pytest.mark.parametrize("alt_hypothesis", [None, "greater", "less", "greaterAbs", "lessAbs"])
+@pytest.mark.parametrize("lfc_null", [0.2, 1.5])
+def test_wald_test_scalar_contrast_direct(contrast, alt_hypothesis, lfc_null):
+    """Test wald_test directly in-process against scalar contrast formulas across all alt_hypothesis values."""
+    design_matrix = np.array([[1.0, 0.0, 0.0]] * 5 + [[1.0, 1.0, 0.0]] * 5 + [[1.0, 0.0, 1.0]] * 5)
+    mu = np.full(15, 100.0)
+    ridge = np.diag([1e-6, 1e-6, 1e-6])
+    lfc = np.array([4.6, 2.0, 2.5])
+
+    pval, stat, se = wald_test(
+        design_matrix=design_matrix,
+        disp=0.1,
+        lfc=lfc,
+        mu=mu,
+        ridge_factor=ridge,
+        contrast=contrast,
+        lfc_null=lfc_null,
+        alt_hypothesis=alt_hypothesis,
+    )
+    clfc = float(contrast @ lfc)
+    if alt_hypothesis is None:
+        exp_stat = (clfc - lfc_null) / se
+        exp_pval = 2 * norm.sf(abs(exp_stat))
+    elif alt_hypothesis == "greater":
+        exp_stat = max((clfc - lfc_null) / se, 0.0)
+        exp_pval = norm.sf(exp_stat)
+    elif alt_hypothesis == "less":
+        exp_stat = min((clfc - lfc_null) / se, 0.0)
+        exp_pval = norm.sf(abs(exp_stat))
+    elif alt_hypothesis == "greaterAbs":
+        exp_stat = float(np.sign(clfc) * max((abs(clfc) - lfc_null) / se, 0.0))
+        exp_pval = 2 * norm.sf(abs(exp_stat))
+    else:
+        stat_above = max((clfc + abs(lfc_null)) / se, 0.0)
+        stat_below = min((clfc - abs(lfc_null)) / se, 0.0)
+        exp_stat = min(stat_above, stat_below, key=abs)
+        exp_pval = max(norm.sf(stat_above), norm.sf(abs(stat_below)))
+
+    assert isinstance(stat, float)
+    assert stat == pytest.approx(exp_stat, abs=1e-12)
+    assert pval == pytest.approx(exp_pval, abs=1e-12)
 
 
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
