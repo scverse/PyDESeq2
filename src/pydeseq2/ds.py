@@ -574,6 +574,7 @@ class DeseqStats:
         """Estimate the prior variance of the apeGLM model.
 
         Returns shrinkage factors.
+        Genes without a standard error, which outlier replacement left with only zero counts, are left out.
 
         Parameters
         ----------
@@ -588,7 +589,7 @@ class DeseqStats:
         -------
         Estimated prior variance.
         """
-        keep = ~self.LFC.iloc[:, coeff_idx].isna()
+        keep = ~self.LFC.iloc[:, coeff_idx].isna() & (self.SE > 0)
         S = self.LFC[keep].iloc[:, coeff_idx] ** 2
         D = self.SE[keep] ** 2
 

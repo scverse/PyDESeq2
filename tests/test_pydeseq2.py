@@ -276,6 +276,22 @@ def test_cooks_outlier_with_higher_counts(counts_df, metadata, design, is_outlie
     assert dds.cooks_outlier().iloc[0] == is_outlier
 
 
+def test_lfc_shrink_prior_new_all_zeroes(counts_df, metadata):
+    """Test that a gene left with only zero counts by outlier replacement does not enter the prior of lfc_shrink."""
+    counts_df = counts_df.copy()
+    counts_df["gene5"] = 0
+    counts_df.iloc[3, 4] = 2000
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", fit_type="mean", quiet=True)
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
+    ds.summary()
+
+    prior_var = ds._fit_prior_var(coeff_idx=1)
+    ds.LFC.loc["gene5"] = np.nan
+
+    assert prior_var == ds._fit_prior_var(coeff_idx=1)
+
+
 def test_lfc_shrink_default_coeff(counts_df, metadata):
     """Test that lfc_shrink shrinks the coefficient tested by the contrast when coeff is not given."""
     dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~group + condition", quiet=True)
