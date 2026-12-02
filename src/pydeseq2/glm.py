@@ -236,19 +236,20 @@ def wald_test(
     Hc = H @ contrast
     # Evaluate standard error and Wald statistic
     wald_se: float = np.sqrt(Hc.T @ M @ Hc)
+    contrast_lfc = contrast @ lfc
 
     def greater(lfc_null):
-        stat = contrast @ np.fmax((lfc - lfc_null) / wald_se, 0)
+        stat = np.fmax((contrast_lfc - lfc_null) / wald_se, 0)
         pval = norm.sf(stat)
         return stat, pval
 
     def less(lfc_null):
-        stat = contrast @ np.fmin((lfc - lfc_null) / wald_se, 0)
+        stat = np.fmin((contrast_lfc - lfc_null) / wald_se, 0)
         pval = norm.sf(np.abs(stat))
         return stat, pval
 
     def greater_abs(lfc_null):
-        stat = contrast @ (np.sign(lfc) * np.fmax((np.abs(lfc) - lfc_null) / wald_se, 0))
+        stat = np.sign(contrast_lfc) * np.fmax((np.abs(contrast_lfc) - lfc_null) / wald_se, 0)
         pval = 2 * norm.sf(np.abs(stat))  # Only case where the test is two-tailed
         return stat, pval
 
@@ -267,7 +268,7 @@ def wald_test(
             "less": less(lfc_null),
         }[alt_hypothesis]
     else:
-        wald_statistic = float(contrast @ (lfc - lfc_null) / wald_se)
+        wald_statistic = float((contrast_lfc - lfc_null) / wald_se)
         wald_p_value = 2 * norm.sf(np.abs(wald_statistic))
 
     return wald_p_value, wald_statistic, wald_se

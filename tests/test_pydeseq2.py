@@ -269,6 +269,27 @@ def test_alt_hypothesis(alt_hypothesis, counts_df, metadata, tol=0.02):
     ).max() < tol
 
 
+@pytest.mark.parametrize("alt_hypothesis", [None, "lessAbs", "greaterAbs", "less", "greater"])
+def test_alt_hypothesis_contrast(alt_hypothesis, counts_df, metadata):
+    """Test that lfc_null and the alternative hypothesis apply to the contrast, whichever coefficients of the design it combines."""
+    res = []
+    for design in ("~condition", '~C(condition, contr.treatment(base="B"))', "~0 + condition"):
+        dds = DeseqDataSet(counts=counts_df, metadata=metadata, design=design, quiet=True)
+        dds.deseq2()
+        ds = DeseqStats(
+            dds,
+            contrast=["condition", "B", "A"],
+            lfc_null=-0.5 if alt_hypothesis == "less" else 0.5,
+            alt_hypothesis=alt_hypothesis,
+            quiet=True,
+        )
+        ds.summary()
+        res.append(ds.results_df[["stat", "pvalue"]])
+
+    for other in res[1:]:
+        pd.testing.assert_frame_equal(res[0], other, rtol=1e-3)
+
+
 def test_deseq_no_refit_cooks(counts_df, metadata, tol=0.02):
     """Test that the outputs of the DESeq2 function *without cooks refit* match those of the original R package, up to a tolerance in relative error.
     Note: this is just to check that the workflow runs bug-free, as we expect no outliers in the synthetic dataset.
