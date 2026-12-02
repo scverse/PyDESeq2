@@ -209,7 +209,7 @@ def fit_alpha_mle(
     )
 
     if res.success:
-        return np.exp(res.x[0]), res.success
+        return min_disp if loss(np.log(min_disp)) <= res.fun else np.exp(res.x[0]), res.success
     else:
         return (
             np.exp(

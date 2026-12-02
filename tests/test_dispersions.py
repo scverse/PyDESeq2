@@ -47,6 +47,16 @@ def test_dispersion_fallback_preserves_objective(monkeypatch, optimizer, cr_reg,
     assert objective(np.log(actual)) <= expected.fun + 1e-4
 
 
+def test_fit_alpha_mle_lower_bound():
+    """Test that the dispersion of counts with no overdispersion is fitted at its lower bound."""
+    counts = np.array([10, 11, 9, 10, 20, 21, 19, 20])
+    design = np.column_stack([np.ones(8), np.repeat([0, 1], 4)])
+
+    alpha, _ = dispersions.fit_alpha_mle(counts, design, np.repeat([10.0, 20.0], 4), 0.05, 1e-8, 10.0)
+
+    assert alpha == 1e-8
+
+
 def test_trimmed_variance_axis_1():
     x = np.array([[1.0, 2, 30], [4, 5, 6], [70, 8, 9]])
     np.testing.assert_allclose(dispersions.trimmed_variance(x, trim=0, axis=1), 1.51 * np.var(x, axis=1))
