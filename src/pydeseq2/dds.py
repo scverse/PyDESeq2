@@ -134,14 +134,6 @@ class DeseqDataSet(ad.AnnData):
         If outliers were replaced, "replace_counts" stores the counts with the replaced outliers.
     n_processes
         Number of cpus to use for multiprocessing.
-    non_zero_idx
-        Indices of genes that have non-uniformly zero counts and no NaN counts.
-    non_zero_genes
-        Index of genes that have non-uniformly zero counts and no NaN counts.
-    counts_to_refit
-        Read counts after replacement, containing only genes for which dispersions and LFCs must be fitted again.
-    new_all_zeroes_genes
-        Genes which have only zero counts after outlier replacement.
     quiet
         Suppress deseq2 status updates during fit, which are otherwise logged at the info level.
     logmeans
