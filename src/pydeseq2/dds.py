@@ -75,6 +75,7 @@ class DeseqDataSet(ad.AnnData):
         Set the reference level in the design instead, e.g. with ``'~C(condition, contr.treatment(base="B"))'``.
     fit_type
         Either ``"parametric"``, ``"mean"`` or ``"local"`` for the type of fitting of dispersions to the mean intensity. ``"parametric"``: fit a dispersion-mean relation via a robust gamma-family GLM. ``"mean"``: use the mean of gene-wise dispersion estimates. ``"local"``: fit a local regression of log dispersions over log means.
+        If the parametric fit does not converge, a local regression is fitted instead.
         Will set the fit type for the DEA and the vst transformation.
         If needed, it can be set separately for each method.
     size_factors_fit_type
@@ -1143,6 +1144,8 @@ class DeseqDataSet(ad.AnnData):
 
         :math:`f(\mu) = \alpha_1/\mu + a_0`.
 
+        If the fit does not converge, a local regression is fitted instead, as in DESeq2.
+
         Parameters
         ----------
         vst
@@ -1176,12 +1179,12 @@ class DeseqDataSet(ad.AnnData):
             coeffs, predictions, converged = self.inference.dispersion_trend_gamma_glm(covariates, targets)
             if not converged or (coeffs <= 1e-10).any():
                 warnings.warn(
-                    "The dispersion trend curve fitting did not converge. Switching to a mean-based dispersion trend.",
+                    "The dispersion trend curve fitting did not converge. Switching to a local dispersion trend.",
                     UserWarning,
                     stacklevel=2,
                 )
 
-                self._fit_mean_dispersion_trend(vst)
+                self._fit_local_dispersion_trend(vst)
                 return
 
             # Filter out genes that are too far away from the curve before refitting
@@ -1243,6 +1246,7 @@ class DeseqDataSet(ad.AnnData):
         )
 
         if vst:
+            self.vst_fit_type = "local"
             self.uns["vst_local_trend"] = trend
         else:
             self.uns["local_trend"] = trend
