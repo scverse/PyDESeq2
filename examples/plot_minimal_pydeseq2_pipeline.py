@@ -268,6 +268,19 @@ if SAVE:
 
 
 # %%
+# Optional: testing a subset of genes
+# """""""""""""""""""""""""""""""""""
+#
+# The test of a gene does not depend on the other genes, so it can be run on a subset of the genes of a fitted :class:`DeseqDataSet <pydeseq2.dds.DeseqDataSet>`.
+# Subsetting returns an :class:`AnnData <anndata.AnnData>` object, from which a :class:`DeseqDataSet <pydeseq2.dds.DeseqDataSet>` is built again with the design and the options of the fitted one.
+# The same goes for a fitted dataset that was copied, or written to and read from an h5ad file.
+# Adjusted p-values and the prior of the LFC shrinkage are then computed over the tested genes only.
+
+dds_subset = DeseqDataSet(adata=dds[:, ["gene1", "gene2"]].copy(), design="~condition", inference=inference)
+ds_subset = DeseqStats(dds_subset, contrast=["condition", "B", "A"], inference=inference)
+ds_subset.summary()
+
+# %%
 # Optional: threshold-based tests
 # """"""""""""""""""""""""""""""""
 #
