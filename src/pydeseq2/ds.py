@@ -574,7 +574,6 @@ class DeseqStats:
         """Estimate the prior variance of the apeGLM model.
 
         Returns shrinkage factors.
-        Genes without a standard error, which outlier replacement left with only zero counts, are left out.
 
         Parameters
         ----------
