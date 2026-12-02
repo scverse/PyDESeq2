@@ -174,6 +174,23 @@ def test_deseq_independent_filtering_curve_fit(fit_type, counts_df, metadata, to
     assert_res_almost_equal(ds.results_df, r_res, tol)
 
 
+def test_parametric_trend_min_disp():
+    """Test that the parametric trend is fitted without the genes whose gene-wise dispersion is at its lower bound, as in DESeq2."""
+    rng = np.random.default_rng(0)
+    means = np.repeat(rng.lognormal(5, 1, (8, 300)), 2, axis=0)
+    counts = rng.poisson(means)
+    counts[:, :60] = rng.negative_binomial(5, 5 / (5 + means[:, :60]))
+    samples = [f"sample{i}" for i in range(16)]
+    counts_df = pd.DataFrame(counts, index=samples, columns=[f"gene{i}" for i in range(300)])
+    metadata = pd.DataFrame({"condition": ["A", "B"] * 8, "donor": np.repeat(list("abcdefgh"), 2)}, index=samples)
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~donor + condition", quiet=True)
+
+    dds.fit_dispersion_trend()
+
+    assert (dds.var["genewise_dispersions"] == dds.min_disp).mean() > 0.5
+    assert dds.uns["disp_function_type"] == "parametric"
+
+
 def test_deseq_without_independent_filtering_parametric_fit(counts_df, metadata, tol=0.02):
     """Test that the outputs of the DESeq2 function match those of the original R package, up to a tolerance in relative error, with a parametric fit and no independent filtering."""
 

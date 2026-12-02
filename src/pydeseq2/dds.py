@@ -1143,6 +1143,8 @@ class DeseqDataSet(ad.AnnData):
 
         :math:`f(\mu) = \alpha_1/\mu + a_0`.
 
+        The fit is based on genes whose dispersions are above 100 * min_disp.
+
         Parameters
         ----------
         vst
@@ -1167,6 +1169,9 @@ class DeseqDataSet(ad.AnnData):
             if np.isinf(covariates.loc[gene]).any() or np.isnan(covariates.loc[gene]).any():
                 targets = targets.drop(labels=[gene])
                 covariates = covariates.drop(labels=[gene])
+
+        use_for_fit = targets > 100 * self.min_disp
+        targets, covariates = targets[use_for_fit], covariates[use_for_fit]
 
         # Initialize coefficients
         old_coeffs: np.ndarray | pd.Series = pd.Series([0.1, 0.1])
