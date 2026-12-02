@@ -336,7 +336,7 @@ class DeseqStats:
         The reduced model is fitted with the dispersions of the full model, and the statistic, twice the difference of their log-likelihoods, is compared to a chi-squared distribution.
         """
         non_zero_idx = self.dds.non_zero_idx
-        counts = self._replaced_counts()
+        counts = self._counts_with_replaced_outliers()
         size_factors = self.dds.obs["size_factors"].to_numpy()
         disp = self.dds.var["dispersions"].to_numpy()[non_zero_idx]
 
@@ -422,7 +422,7 @@ class DeseqStats:
         start = time.time()
         lfcs, inv_hessians, l_bfgs_b_converged_ = self.inference.lfc_shrink_nbinom_glm(
             design_matrix=design_matrix,
-            counts=self._replaced_counts(),
+            counts=self._counts_with_replaced_outliers(),
             size=size[self.dds.non_zero_idx],
             offset=offset,
             prior_no_shrink_scale=prior_no_shrink_scale,
@@ -571,7 +571,7 @@ class DeseqStats:
 
         self.p_values[self.dds.cooks_outlier()] = np.nan
 
-    def _replaced_counts(self) -> np.ndarray:
+    def _counts_with_replaced_outliers(self) -> np.ndarray:
         """Return the counts of the non-zero genes, with the replaced outliers of the genes that were refitted."""
         counts = np.array(self.dds.X[:, self.dds.non_zero_idx], dtype=float)
         if self.dds.refit_cooks and self.dds.var["replaced"].sum() > 0:
