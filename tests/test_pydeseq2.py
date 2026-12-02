@@ -328,7 +328,7 @@ def test_lfc_shrink_reference_level(counts_df, metadata):
 
 
 def test_lfc_shrink_replaced_counts(counts_df, metadata):
-    """Test that lfc_shrink fits a refitted gene on its replaced counts, as apeglm 1.32.0 does on the replaceCounts of DESeq2 1.50.2."""
+    """Test that lfc_shrink fits a refitted gene on its replaced counts, as apeglm does on the replaceCounts of DESeq2."""
     counts_df = counts_df.copy()
     counts_df.iloc[3, 1] = 2000
     dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
