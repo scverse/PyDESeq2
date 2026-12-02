@@ -568,7 +568,7 @@ class DeseqStats:
         if not hasattr(self, "p_values"):
             self.run_wald_test()
 
-        self.p_values[self.dds.cooks_outlier()] = np.nan
+        self.p_values[self.dds.cooks_outlier() & (self.base_mean > 0)] = np.nan
 
     def _fit_prior_var(self, coeff_idx: str, min_var: float = 1e-6, max_var: float = 400.0) -> float:
         """Estimate the prior variance of the apeGLM model.

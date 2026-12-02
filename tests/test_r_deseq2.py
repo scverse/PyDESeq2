@@ -154,6 +154,20 @@ def test_lrt_outlier(dds_kwargs, deseq_kwargs):
     assert (abs(r_res.stat - res.stat) / r_res.stat).max() < 2e-3
 
 
+def test_new_all_zeroes():
+    """Test that PyDESeq2 matches DESeq2 for a gene that outlier replacement leaves with only zero counts."""
+    counts_df, metadata = load_data("synthetic")
+    counts_df = counts_df.copy()
+    counts_df["gene5"] = 0
+    counts_df.iloc[3, 4] = 2000
+    design, contrast = "~condition", ["condition", "B", "A"]
+
+    res = run_pydeseq2(counts_df, metadata, design, contrast, {"fit_type": "mean"}, {})
+    r_res = run_r_deseq2(counts_df, metadata, design, contrast, {"fitType": "mean"}, {})
+
+    assert_res_almost_equal(res, r_res)
+
+
 @pytest.mark.parametrize(
     ("dds_kwargs", "ds_kwargs", "deseq_kwargs", "results_kwargs"),
     [
