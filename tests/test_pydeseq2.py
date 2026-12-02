@@ -148,6 +148,20 @@ def test_deseq_independent_filtering_parametric_fit(counts_df, metadata, tol=0.0
     assert_res_almost_equal(ds.results_df, r_res, tol)
 
 
+def test_parametric_trend_fallback(counts_df, metadata):
+    """Test that the dispersion trend falls back to a local regression when the parametric fit fails, as in DESeq2."""
+    counts_df = counts_df * 2 ** np.arange(10)[::-1]
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
+
+    with pytest.warns(UserWarning, match="Switching to a local dispersion trend"):
+        dds.fit_dispersion_trend()
+    assert dds.uns["disp_function_type"] == "local"
+
+    with pytest.warns(UserWarning, match="Switching to a local dispersion trend"):
+        dds.vst()
+    assert dds.vst_fit_type == "local"
+
+
 @pytest.mark.parametrize("fit_type", ["mean", "local"])
 def test_deseq_independent_filtering_curve_fit(fit_type, counts_df, metadata, tol=0.02):
     """Test that the outputs of the DESeq2 function match those of the original R package, up to a tolerance in relative error, with a mean or a local fit."""
