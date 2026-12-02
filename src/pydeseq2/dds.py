@@ -1144,8 +1144,6 @@ class DeseqDataSet(ad.AnnData):
 
         :math:`f(\mu) = \alpha_1/\mu + a_0`.
 
-        If the fit does not converge, a local regression is fitted instead, as in DESeq2.
-
         Parameters
         ----------
         vst
