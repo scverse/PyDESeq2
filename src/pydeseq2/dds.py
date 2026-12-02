@@ -130,6 +130,7 @@ class DeseqDataSet(ad.AnnData):
         Stores "dispersions" and "LFC", among others.
     layers
         Key-indexed multi-dimensional arrays aligned to dimensions of `X`, e.g. "cooks".
+        If outliers were replaced, "replace_counts" stores the counts with the replaced outliers.
     n_processes
         Number of cpus to use for multiprocessing.
     non_zero_idx
@@ -294,6 +295,27 @@ class DeseqDataSet(ad.AnnData):
 
         # Initialize the inference object.
         self.inference = inference or DefaultInference(n_cpus=n_cpus)
+
+    @property
+    def non_zero_idx(self) -> np.ndarray:
+        """Indices of genes that have non-uniformly zero counts and no NaN counts."""
+        return np.flatnonzero(self.var["non_zero"])
+
+    @property
+    def non_zero_genes(self) -> pd.Index:
+        """Index of genes that have non-uniformly zero counts and no NaN counts."""
+        return self.var_names[self.var["non_zero"]]
+
+    @property
+    def counts_to_refit(self) -> ad.AnnData:
+        """Read counts after replacement, containing only genes for which dispersions and LFCs must be fitted again."""
+        refitted = self.var["refitted"].to_numpy()
+        return ad.AnnData(X=self.layers["replace_counts"][:, refitted], obs=self.obs, var=self.var[refitted])
+
+    @property
+    def new_all_zeroes_genes(self) -> pd.Index:
+        """Genes which have only zero counts after outlier replacement."""
+        return self.var_names[self.var["replaced"] & ~self.var["refitted"]]
 
     @property
     def variables(self):
@@ -666,8 +688,6 @@ class DeseqDataSet(ad.AnnData):
 
         # Exclude genes with all zeroes or with NaN counts
         self.var["non_zero"] = ~((self.X == 0).all(axis=0) | np.isnan(self.X).any(axis=0))
-        self.non_zero_idx = np.arange(self.n_vars)[self.var["non_zero"]]
-        self.non_zero_genes = self.var_names[self.var["non_zero"]]
 
         if isinstance(self.non_zero_genes, pd.MultiIndex):
             raise ValueError("non_zero_genes should not be a MultiIndex")
@@ -1313,8 +1333,7 @@ class DeseqDataSet(ad.AnnData):
 
         if sum(self.var["replaced"] > 0):
             # Compute replacement counts: trimmed means * size_factors
-            self.counts_to_refit = self[:, self.var["replaced"]].copy()
-            counts_to_refit_X = cast(np.ndarray, self.counts_to_refit.X)
+            counts_to_refit_X = np.array(self.X[:, self.var["replaced"]])
 
             trim_base_mean = pd.DataFrame(
                 np.asarray(
@@ -1324,14 +1343,14 @@ class DeseqDataSet(ad.AnnData):
                         axis=0,
                     )
                 ),
-                index=self.counts_to_refit.var_names,
+                index=self.var_names[self.var["replaced"]],
             )
 
             replacement_counts = (
                 pd.DataFrame(
                     trim_base_mean.values * self.obs["size_factors"].values,
-                    index=self.counts_to_refit.var_names,
-                    columns=self.counts_to_refit.obs_names,
+                    index=self.var_names[self.var["replaced"]],
+                    columns=self.obs_names,
                 )
                 .astype(int)
                 .T
@@ -1340,6 +1359,8 @@ class DeseqDataSet(ad.AnnData):
             counts_to_refit_X[self.obs["replaceable"].to_numpy()[:, None] & idx[:, self.var["replaced"]]] = (
                 replacement_counts.values[self.obs["replaceable"].to_numpy()[:, None] & idx[:, self.var["replaced"]]]
             )
+            self.layers["replace_counts"] = np.array(self.X)
+            self.layers["replace_counts"][:, self.var["replaced"]] = counts_to_refit_X
 
     def _refit_without_outliers(
         self,
@@ -1352,8 +1373,7 @@ class DeseqDataSet(ad.AnnData):
             self._replace_outliers()
 
         # Only refit genes for which replacing outliers hasn't resulted in all zeroes
-        new_all_zeroes = (cast(np.ndarray, self.counts_to_refit.X) == 0).all(axis=0)
-        self.new_all_zeroes_genes = self.counts_to_refit.var_names[new_all_zeroes]
+        new_all_zeroes = (self.layers["replace_counts"][:, self.var["replaced"]] == 0).all(axis=0)
 
         self.var["refitted"] = self.var["replaced"].copy()
         # Only replace if genes are not all zeroes after outlier replacement
@@ -1367,15 +1387,15 @@ class DeseqDataSet(ad.AnnData):
         if self.var["refitted"].sum() == 0:  # if no gene can be refitted, we can skip
             return
 
-        self.counts_to_refit = self.counts_to_refit[:, ~new_all_zeroes].copy()
         if isinstance(self.new_all_zeroes_genes, pd.MultiIndex):
             raise ValueError
 
+        counts_to_refit = self.counts_to_refit
         sub_dds = DeseqDataSet(
             counts=pd.DataFrame(
-                cast(np.ndarray, self.counts_to_refit.X),
-                index=self.counts_to_refit.obs_names,
-                columns=self.counts_to_refit.var_names,
+                cast(np.ndarray, counts_to_refit.X),
+                index=counts_to_refit.obs_names,
+                columns=counts_to_refit.var_names,
             ),
             metadata=self.obs,
             design=self.design,
@@ -1390,7 +1410,7 @@ class DeseqDataSet(ad.AnnData):
         )
 
         # Use the same size factors
-        sub_dds.obs["size_factors"] = self.counts_to_refit.obs["size_factors"]
+        sub_dds.obs["size_factors"] = counts_to_refit.obs["size_factors"]
         sub_dds.layers["normed_counts"] = sub_dds.X / sub_dds.obs["size_factors"].to_numpy()[:, None]
 
         # Estimate gene-wise dispersions.

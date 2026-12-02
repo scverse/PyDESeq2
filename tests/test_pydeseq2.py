@@ -1031,6 +1031,28 @@ def test_write_h5ad(counts_df, metadata, tmp_path):
             assert adata.uns[key][coeff] == pytest.approx(dds.uns[key][coeff])
 
 
+def test_stats_on_gene_subset(counts_df, metadata, tmp_path):
+    """Test that a gene subset of a fitted dataset and a dataset read from h5ad keep the statistics of the fitted dataset, with a replaced outlier."""
+    counts_df = counts_df.copy()
+    counts_df.iloc[3, 1] = 2000
+    design, genes = "~group + condition", ["gene2", "gene3"]
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design=design, quiet=True)
+    dds.deseq2()
+    subset = dds[:, genes].copy()
+    dds.write_h5ad(tmp_path / "dds.h5ad")
+
+    def results(dds, reduced):
+        ds = DeseqStats(dds, contrast=["condition", "B", "A"], reduced=reduced, quiet=True)
+        ds.summary()
+        ds.lfc_shrink(adapt=False)
+        return ds.results_df.loc[genes, ["log2FoldChange", "lfcSE", "stat", "pvalue"]]
+
+    for adata in (subset, ad.read_h5ad(tmp_path / "dds.h5ad")):
+        rewrapped = DeseqDataSet(adata=adata, design=design, quiet=True)
+        for reduced in (None, "~group"):
+            pd.testing.assert_frame_equal(results(rewrapped, reduced), results(dds, reduced))
+
+
 def assert_res_almost_equal(py_res, r_res, tol=0.02):
     # check that the same p-values are NaN
     assert (py_res.pvalue.isna() == r_res.pvalue.isna()).all()
