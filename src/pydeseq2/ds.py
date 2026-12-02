@@ -588,7 +588,7 @@ class DeseqStats:
         -------
         Estimated prior variance.
         """
-        keep = ~self.LFC.iloc[:, coeff_idx].isna()
+        keep = ~self.LFC.iloc[:, coeff_idx].isna() & (self.SE > 0)
         S = self.LFC[keep].iloc[:, coeff_idx] ** 2
         D = self.SE[keep] ** 2
 
