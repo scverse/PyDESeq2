@@ -1187,26 +1187,28 @@ class DeseqDataSet(ad.AnnData):
         targets, covariates = targets[use_for_fit], covariates[use_for_fit]
 
         # Initialize coefficients
-        old_coeffs: np.ndarray | pd.Series = pd.Series([0.1, 0.1])
-        coeffs: np.ndarray | pd.Series = pd.Series([1.0, 1.0])
-        while (coeffs > 1e-10).all() and (np.log(np.abs(coeffs / old_coeffs)) ** 2).sum() >= 1e-6:
+        coeffs, stable = np.array([0.1, 1.0]), False
+        for _ in range(11):
             old_coeffs = coeffs
-            coeffs, predictions, converged = self.inference.dispersion_trend_gamma_glm(covariates, targets)
-            if not converged or (coeffs <= 1e-10).any():
-                warnings.warn(
-                    "The dispersion trend curve fitting did not converge. Switching to a local dispersion trend.",
-                    UserWarning,
-                    stacklevel=2,
-                )
-
-                self._fit_local_dispersion_trend(vst)
-                return
-
             # Filter out genes that are too far away from the curve before refitting
-            pred_ratios = self.var.loc[covariates.index, disp_param_name] / predictions
+            pred_ratios = targets / dispersion_trend(self.var.loc[targets.index, "_normed_means"], coeffs)
+            good = (pred_ratios > 1e-4) & (pred_ratios < 15)
+            coeffs, _, converged = self.inference.dispersion_trend_gamma_glm(covariates[good], targets[good])
+            if not converged or (coeffs <= 1e-10).any():
+                break
+            stable = (np.log(coeffs / old_coeffs) ** 2).sum() < 1e-6
+            if stable:
+                break
 
-            targets = targets.drop(targets[(pred_ratios < 1e-4) | (pred_ratios >= 15)].index)
-            covariates = covariates.drop(covariates[(pred_ratios < 1e-4) | (pred_ratios >= 15)].index)
+        if not stable:
+            warnings.warn(
+                "The dispersion trend curve fitting did not converge. Switching to a local dispersion trend.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+            self._fit_local_dispersion_trend(vst)
+            return
 
         trend_coeffs = {"a0": float(coeffs[0]), "a1": float(coeffs[1])}
         if vst:

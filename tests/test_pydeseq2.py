@@ -205,6 +205,28 @@ def test_parametric_trend_min_disp():
     assert dds.uns["disp_function_type"] == "parametric"
 
 
+def test_parametric_trend_single_count_gene():
+    """Test that a gene with a single positive count does not change the parametric trend, as in DESeq2."""
+    rng = np.random.default_rng(1)
+    means = rng.lognormal(4, 1.5, 100)
+    lfcs = rng.normal(0, 0.5, (2, 100))
+    lfcs[0] = 0
+    disps = 0.05 + 1 / means
+    counts = rng.negative_binomial(1 / disps, 1 / (1 + disps * means * np.exp(np.repeat(lfcs, 6, axis=0))))
+    samples = [f"sample{i}" for i in range(12)]
+    counts_df = pd.DataFrame(counts, index=samples, columns=[f"gene{i}" for i in range(100)])
+    counts_df["geneX"] = [0] * 11 + [30]
+    metadata = pd.DataFrame({"condition": np.repeat(["A", "B"], 6)}, index=samples)
+
+    trend_coeffs = []
+    for genes in [counts_df.columns[:-1], counts_df.columns]:
+        dds = DeseqDataSet(counts=counts_df[genes], metadata=metadata, design="~condition", quiet=True)
+        dds.fit_dispersion_trend()
+        trend_coeffs.append(dds.uns["trend_coeffs"])
+
+    assert trend_coeffs[1] == pytest.approx(trend_coeffs[0])
+
+
 def test_deseq_without_independent_filtering_parametric_fit(counts_df, metadata, tol=0.02):
     """Test that the outputs of the DESeq2 function match those of the original R package, up to a tolerance in relative error, with a parametric fit and no independent filtering."""
 

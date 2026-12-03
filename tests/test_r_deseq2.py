@@ -162,8 +162,8 @@ def test_new_all_zeroes():
     counts_df.iloc[3, 4] = 2000
     design, contrast = "~condition", ["condition", "B", "A"]
 
-    res = run_pydeseq2(counts_df, metadata, design, contrast, {"fit_type": "mean"}, {})
-    r_res = run_r_deseq2(counts_df, metadata, design, contrast, {"fitType": "mean"}, {})
+    res = run_pydeseq2(counts_df, metadata, design, contrast, {}, {})
+    r_res = run_r_deseq2(counts_df, metadata, design, contrast, {}, {})
 
     assert_res_almost_equal(res, r_res)
 
