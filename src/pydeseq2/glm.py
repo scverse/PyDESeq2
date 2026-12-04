@@ -256,7 +256,7 @@ def wald_test(
     def less_abs(lfc_null):
         stat_above, pval_above = greater(-abs(lfc_null))
         stat_below, pval_below = less(abs(lfc_null))
-        return min(stat_above, stat_below, key=abs), max(pval_above, pval_below)
+        return min(abs(stat_above), abs(stat_below)), max(pval_above, pval_below)
 
     wald_statistic: float
     wald_p_value: float
