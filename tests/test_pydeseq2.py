@@ -417,6 +417,35 @@ def test_lfc_shrink_reference_level(counts_df, metadata):
     np.testing.assert_allclose(ds.results_df.log2FoldChange, -ds_B_vs_A.results_df.log2FoldChange, atol=1e-3)
 
 
+def test_lfc_shrink_replaced_counts(counts_df, metadata):
+    """Test that lfc_shrink fits a refitted gene on its replaced counts, as apeglm does on the replaceCounts of DESeq2."""
+    counts_df = counts_df.copy()
+    counts_df.iloc[3, 1] = 2000
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
+    ds.summary()
+
+    ds.lfc_shrink()
+
+    np.testing.assert_allclose(ds.results_df.loc["gene2", ["log2FoldChange", "lfcSE"]], [0.4574, 0.1536], rtol=0.02)
+
+
+def test_lfc_shrink_new_all_zeroes(counts_df, metadata):
+    """Test that lfc_shrink leaves a gene at zero when outlier replacement left it with only zero counts."""
+    counts_df = counts_df.copy()
+    counts_df["gene5"] = 0
+    counts_df.iloc[3, 4] = 2000
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", fit_type="mean", quiet=True)
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
+    ds.summary()
+
+    ds.lfc_shrink()
+
+    assert (ds.results_df.loc["gene5", ["log2FoldChange", "lfcSE"]] == 0).all()
+
+
 @pytest.mark.parametrize("backend", ["threading", "multiprocessing", "sequential"])
 def test_joblib_backends(counts_df, metadata, backend):
     """Test that the joblib backends other than loky give the same results."""
