@@ -1435,12 +1435,24 @@ class DeseqDataSet(ad.AnnData):
         # Estimate log-fold changes (in natural log scale)
         sub_dds.fit_LFC()
 
-        # Replace values in main object
-        self.var.loc[self.var["refitted"], "_normed_means"] = sub_dds.var["_normed_means"]
-        self.varm["LFC"][self.var["refitted"]] = sub_dds.varm["LFC"]
-        self.var.loc[self.var["refitted"], "genewise_dispersions"] = sub_dds.var["genewise_dispersions"]
-        self.var.loc[self.var["refitted"], "fitted_dispersions"] = sub_dds.var["fitted_dispersions"]
-        self.var.loc[self.var["refitted"], "dispersions"] = sub_dds.var["dispersions"]
+        # Replace values in main object: every var column the refit recomputes, as
+        # DESeq2's refitWithoutOutliers does. Copying only the dispersions left a
+        # refitted gene with a pre-replacement MAP_dispersions and _outlier_genes.
+        refitted = self.var["refitted"]
+        self.varm["LFC"][refitted] = sub_dds.varm["LFC"]
+        for column in (
+            "_normed_means",
+            "_MoM_dispersions",
+            "genewise_dispersions",
+            "_genewise_converged",
+            "fitted_dispersions",
+            "MAP_dispersions",
+            "_MAP_converged",
+            "_outlier_genes",
+            "dispersions",
+            "_LFC_converged",
+        ):
+            self.var.loc[refitted, column] = sub_dds.var[column]
 
         self.layers["replace_cooks"] = self.layers["cooks"].copy()
 
