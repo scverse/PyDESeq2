@@ -20,7 +20,6 @@ extensions = [
     "scverse_doc",
     "sphinx_gallery.gen_gallery",
     "sphinxcontrib.bibtex",
-    "sphinxcontrib.googleanalytics",
     "sphinx_autodoc_typehints",
     "IPython.sphinxext.ipython_console_highlighting",
 ]
@@ -31,7 +30,6 @@ typehints_defaults = "braces"
 always_use_bars_union = True  # use `|` instead of `Union` in types even when building with Python ≤3.14
 
 ogp_social_cards = {"image": "_static/pydeseq2_logo.png"}
-googleanalytics_id = "UA-83738774-2"
 
 sphinx_gallery_conf = {
     "examples_dirs": "../examples",
