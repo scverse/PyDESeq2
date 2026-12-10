@@ -1207,7 +1207,11 @@ class DeseqDataSet(ad.AnnData):
                 stacklevel=2,
             )
 
-            self._fit_local_dispersion_trend(vst)
+            try:
+                self._fit_local_dispersion_trend(vst)
+            except ValueError as error:
+                warnings.warn(f"{error} Switching to a mean-based dispersion trend.", UserWarning, stacklevel=2)
+                self._fit_mean_dispersion_trend(vst)
             return
 
         trend_coeffs = {"a0": float(coeffs[0]), "a1": float(coeffs[1])}

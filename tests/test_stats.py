@@ -73,3 +73,17 @@ def test_local_regression():
         11.652760083406,
     ]
     np.testing.assert_allclose(predictions, r_predictions)
+
+
+@pytest.mark.parametrize(
+    ("features", "match"),
+    [
+        (np.array([1.0]), "needs more than 1 data points"),
+        (np.array([1.0, 2.0]), "bandwidth of zero"),
+        (np.array([1.0, 1.0, 1.0, 2.0]), "bandwidth of zero"),
+    ],
+)
+def test_local_regression_zero_bandwidth(features, match):
+    """Test that the local regression raises instead of returning NaNs when its nearest data points coincide with a vertex."""
+    with pytest.raises(ValueError, match=match):
+        fit_local_regression(features, np.ones_like(features), weights=np.ones_like(features))

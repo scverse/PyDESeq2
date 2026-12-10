@@ -142,14 +142,26 @@ def fit_local_regression(
     Returns
     -------
     The ``vertices``, the ``values`` and ``slopes`` of the fit at the vertices, and the ``curvature`` of a quadratic fitted to all data points, which :func:`pydeseq2.stats.predict_local_regression` uses.
+
+    Raises
+    ------
+    ValueError
+        If a bandwidth is zero, because the ``frac * n`` data points nearest to a vertex coincide with it.
     """
     n_neighbors = int(frac * len(features))
+    if n_neighbors < 1:
+        raise ValueError(f"The local regression needs more than {len(features)} data points.")
     fits: dict[float, tuple[float, float, float]] = {}
 
     def bandwidth(vertex: float) -> float:
         if vertex not in fits:
             distances = np.abs(features - vertex)
             width = np.partition(distances, n_neighbors - 1)[n_neighbors - 1]
+            if width == 0:
+                raise ValueError(
+                    f"The local regression has a bandwidth of zero at {vertex:g}, "
+                    f"where the {n_neighbors} nearest of its {len(features)} data points lie."
+                )
             kernel = np.sqrt(weights * np.clip(1 - (distances / width) ** 3, 0, None) ** 3)
             design = np.vander(features - vertex, 3, increasing=True)
             beta = np.linalg.lstsq(design * kernel[:, None], targets * kernel, rcond=None)[0]
