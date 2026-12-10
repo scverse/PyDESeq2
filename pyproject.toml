@@ -69,7 +69,6 @@ doc = [
   "sphinx-click",
   "sphinx-gallery",
   "sphinxcontrib-bibtex",
-  "sphinxcontrib-googleanalytics>=0.5",
   "texttable",
 ]
 typecheck = [
