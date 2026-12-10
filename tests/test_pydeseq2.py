@@ -431,6 +431,21 @@ def test_lfc_shrink_replaced_counts(counts_df, metadata):
     np.testing.assert_allclose(ds.results_df.loc["gene2", ["log2FoldChange", "lfcSE"]], [0.4574, 0.1536], rtol=0.02)
 
 
+def test_refit_cooks_map_dispersions(counts_df, metadata):
+    """Test that a refitted gene's MAP_dispersions comes from the refit, as every mcols column does in DESeq2's refitWithoutOutliers."""
+    counts_df = counts_df.copy()
+    counts_df.iloc[3, 1] = 2000
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
+    dds.deseq2()
+
+    assert dds.var.loc["gene2", "refitted"]
+    np.testing.assert_allclose(dds.var.loc["gene2", "MAP_dispersions"], 0.228002, rtol=1e-4)
+    # dispersions is MAP_dispersions, or the genewise estimate for a dispersion
+    # outlier; both come from the refit, so the stored choice must agree with them.
+    expected = dds.var["MAP_dispersions"].where(~dds.var["_outlier_genes"], dds.var["genewise_dispersions"])
+    pd.testing.assert_series_equal(dds.var["dispersions"], expected, check_names=False)
+
+
 def test_lfc_shrink_new_all_zeroes(counts_df, metadata):
     """Test that lfc_shrink leaves a gene at zero when outlier replacement left it with only zero counts."""
     counts_df = counts_df.copy()
