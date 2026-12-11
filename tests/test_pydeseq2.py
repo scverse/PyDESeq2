@@ -281,8 +281,6 @@ def test_alt_hypothesis(alt_hypothesis, counts_df, metadata, tol=0.02):
 
     # Check that the same LFC and Wald statistics are found (up to tol)
     assert (abs(r_res.log2FoldChange - ds.results_df.log2FoldChange) / abs(r_res.log2FoldChange)).max() < tol
-    if alt_hypothesis == "lessAbs":
-        ds.results_df.stat = ds.results_df.stat.abs()
     assert (abs(r_res.stat - ds.results_df.stat) / abs(r_res.stat)).max() < tol
     # Check for the same pvalue and padj where stat != 0
     assert (
