@@ -392,6 +392,29 @@ def test_lfc_shrink_default_coeff_several_coefficients(counts_df, metadata):
         ds.lfc_shrink()
 
 
+def test_lfc_shrink_reversed_contrast_keeps_signs(counts_df, metadata):
+    """Shrinking condition[T.B] after an A-vs-B summary must not flip signs."""
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition")
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "A", "B"])
+    ds.summary()
+    before = ds.results_df["log2FoldChange"].copy()
+    ds.lfc_shrink(coeff="condition[T.B]")
+    after = ds.results_df["log2FoldChange"]
+    assert (np.sign(after) == np.sign(before)).all()
+    assert (after.abs() <= before.abs() + 1e-8).all()
+
+
+def test_lfc_shrink_mismatched_coeff_raises(counts_df, metadata):
+    """A coeff unrelated to the tested contrast must not overwrite results."""
+    dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition")
+    dds.deseq2()
+    ds = DeseqStats(dds, contrast=["condition", "B", "A"])
+    ds.summary()
+    with pytest.raises(ValueError, match="does not match the contrast"):
+        ds.lfc_shrink(coeff="Intercept")
+
+
 def test_lfc_shrink_reference_level(counts_df, metadata):
     """Test that lfc_shrink without coeff requires the reference level of the contrast to be that of the design."""
     dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True)
