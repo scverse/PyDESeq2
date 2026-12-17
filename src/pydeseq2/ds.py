@@ -388,6 +388,7 @@ class DeseqStats:
             Whether to use the MLE estimates of LFC to adapt the prior.
             If False, the prior scale is set to 1.
         """
+        results_sign = 1
         if coeff is None:
             tested = np.flatnonzero(self.contrast_vector)
             if len(tested) != 1 or np.asarray(self.contrast_vector)[tested[0]] != 1:
@@ -405,6 +406,27 @@ class DeseqStats:
             )
 
         coeff_idx = self.LFC.columns.get_loc(coeff)
+            # `results_df` holds the contrast tested in `summary()`, so
+            # overwriting it with a different coefficient would silently
+            # flip (or otherwise corrupt) its log2FoldChange signs. A
+            # reversed contrast is fine as long as we negate on write;
+            # anything else must be rejected. Before `summary()` there
+            # is no results_df to corrupt, and summary() recomputes
+            # log2FoldChange from the shrunk LFCs and the contrast.
+            if hasattr(self, "results_df"):
+                coeff_vector = np.zeros(len(self.LFC.columns))
+                coeff_vector[coeff_idx] = 1
+                if np.array_equal(self.contrast_vector, -coeff_vector):
+                    results_sign = -1
+                elif not np.array_equal(self.contrast_vector, coeff_vector):
+                    raise ValueError(
+                        f"coeff {coeff!r} does not match the contrast "
+                        f"{self.contrast!r} tested in summary(), so shrinking "
+                        "it would overwrite results_df with log2FoldChanges "
+                        "for a different contrast. Re-run summary() with a "
+                        "matching contrast, or call lfc_shrink() without "
+                        "coeff."
+                    )
 
         design_matrix = self.design_matrix.values
         size = 1.0 / self.dds.var["dispersions"].to_numpy()
@@ -465,7 +487,9 @@ class DeseqStats:
 
         # Replace in results dataframe, if it exists
         if hasattr(self, "results_df"):
-            self.results_df["log2FoldChange"] = self.LFC.iloc[:, coeff_idx] / np.log(2)
+            self.results_df["log2FoldChange"] = (
+                results_sign * self.LFC.iloc[:, coeff_idx] / np.log(2)
+            )
             self.results_df["lfcSE"] = self.SE / np.log(2)
             if not self.quiet:
                 print(f"Shrunk log2 fold change & Wald test p-value: {coeff}")
