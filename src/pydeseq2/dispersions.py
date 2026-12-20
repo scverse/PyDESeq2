@@ -208,7 +208,10 @@ def fit_alpha_mle(
         bounds=([(np.log(min_disp), np.log(max_disp))] if optimizer == "L-BFGS-B" else None),
     )
 
-    if res.success:
+    # As in DESeq2 (>= 1.55.11), use the grid search if the optimizer started at min_disp
+    # (rough estimate <= 0): there the gradient wrt log(alpha) is ~0, so the optimizer stops
+    # at min_disp even if the Cox-Reid adjusted likelihood has its maximum above it.
+    if res.success and alpha_hat > min_disp:
         return min_disp if loss(np.log(min_disp)) <= res.fun else np.exp(res.x[0]), res.success
     else:
         return (
@@ -225,7 +228,7 @@ def fit_alpha_mle(
                     prior_reg=prior_reg,
                 )
             ),
-            res.success,
+            False,
         )
 
 

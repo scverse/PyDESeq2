@@ -330,7 +330,6 @@ def test_contrast():
     dds = DeseqDataSet(
         counts=counts_df,
         metadata=metadata,
-        refit_cooks=False,
         design="~condition + group",
     )
     dds.deseq2()
@@ -354,38 +353,6 @@ def test_contrast():
     # Numerical contrast with the wrong number of elements
     with pytest.raises(ValueError):
         DeseqStats(dds, contrast=np.array([0, 0, 0, 1]))
-
-
-def test_cooks_not_refitted():
-    """Test that an AttributeError is thrown when a `DeseqStats` object is initialized from a `DeseqDataSet` whose `refit_cooks` attribute is set to True, but whose Cooks outliers were not actually refitted."""
-
-    counts_df = load_example_data(
-        modality="raw_counts",
-        dataset="synthetic",
-        debug=False,
-    )
-
-    metadata = load_example_data(
-        modality="metadata",
-        dataset="synthetic",
-        debug=False,
-    )
-
-    # Run analysis
-    dds = DeseqDataSet(
-        counts=counts_df,
-        metadata=metadata,
-        refit_cooks=False,
-        design="~condition",
-    )
-    dds.deseq2()
-
-    # Set refit_cooks to True even though outliers were not refitted
-    dds.refit_cooks = True
-
-    with pytest.raises(AttributeError):
-        ds = DeseqStats(dds, contrast=["condition", "B", "A"])
-        ds.summary()
 
 
 def test_few_samples():
@@ -418,7 +385,6 @@ def test_few_samples():
     dds = DeseqDataSet(
         counts=counts_df,
         metadata=metadata,
-        refit_cooks=True,
         design="~condition",
     )
 
@@ -428,8 +394,8 @@ def test_few_samples():
     res = DeseqStats(dds, contrast=["condition", "B", "A"])
     res.summary()
 
-    # Check that no gene was refit, as there are not enough samples.
-    assert dds.var["replaced"].sum() == 0
+    # No sample has 3 or more replicates, so no gene is flagged as an outlier.
+    assert not dds.cooks_outlier().any()
 
 
 def test_few_samples_and_outlier():
@@ -475,7 +441,6 @@ def test_few_samples_and_outlier():
     dds = DeseqDataSet(
         counts=counts_df,
         metadata=metadata,
-        refit_cooks=True,
         design="~condition",
     )
     dds.deseq2()
@@ -484,8 +449,8 @@ def test_few_samples_and_outlier():
     res.summary()
 
 
-def test_new_all_zero_gene():
-    """Test that a gene with only 0 counts after replacement is correctly handled."""
+def test_single_nonzero_count_gene():
+    """Test that a gene with a single non-zero count is flagged as an outlier, with a NaN p-value."""
     counts_df = load_example_data(
         modality="raw_counts",
         dataset="synthetic",
@@ -510,7 +475,6 @@ def test_new_all_zero_gene():
         counts=counts_df,
         metadata=metadata,
         design="~condition",
-        refit_cooks=True,
     )
 
     dds.deseq2()
@@ -518,15 +482,35 @@ def test_new_all_zero_gene():
     ds = DeseqStats(dds, contrast=["condition", "B", "A"])
     ds.summary()
 
-    # Check that the outlier gene leads to only zeros and that it is correctly handled
-    # in DeseqStats
-    assert dds.new_all_zeroes_genes.equals(pd.Index(["geneX"]))
-    assert ds.results_df.loc["geneX", "baseMean"] == 0
-    assert ds.results_df.loc["geneX", "log2FoldChange"] == 0
-    assert ds.results_df.loc["geneX", "lfcSE"] == 0
-    assert ds.results_df.loc["geneX", "stat"] == 0
-    assert ds.results_df.loc["geneX", "pvalue"] == 1
+    assert dds.cooks_outlier()["geneX"]
+    assert ds.results_df.loc["geneX", "baseMean"] > 0
+    assert np.isnan(ds.results_df.loc["geneX", "pvalue"])
     assert np.isnan(ds.results_df.loc["geneX", "padj"])
+
+
+@pytest.mark.parametrize("kwargs", [{"refit_cooks": True}, {"refit_cooks": False}, {"min_replicates": 7}])
+def test_refit_cooks_deprecated(kwargs):
+    """Test that refit_cooks, min_replicates and refit() give a DeprecationWarning and have no effect."""
+    counts_df = load_example_data(modality="raw_counts", dataset="synthetic", debug=False)
+    metadata = load_example_data(modality="metadata", dataset="synthetic", debug=False)
+    counts_df = counts_df.copy()
+    counts_df.iloc[3, 1] = 2000
+
+    def results(dds):
+        dds.deseq2()
+        ds = DeseqStats(dds, contrast=["condition", "B", "A"], quiet=True)
+        ds.summary()
+        return ds.results_df
+
+    with pytest.warns(DeprecationWarning, match="no longer"):
+        dds = DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True, **kwargs)
+    res = results(dds)
+    with pytest.warns(DeprecationWarning, match="no longer"):
+        dds.refit()
+
+    expected = results(DeseqDataSet(counts=counts_df, metadata=metadata, design="~condition", quiet=True))
+    pd.testing.assert_frame_equal(res, expected)
+    assert np.isnan(res.loc["gene2", "pvalue"])
 
 
 def test_zero_inflated():

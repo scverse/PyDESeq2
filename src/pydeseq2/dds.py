@@ -32,7 +32,6 @@ from pydeseq2.preprocessing import deseq2_norm_transform
 from pydeseq2.stats import fit_local_regression
 from pydeseq2.stats import mean_absolute_deviation
 from pydeseq2.stats import predict_local_regression
-from pydeseq2.stats import trimmed_mean
 
 # Ignore AnnData's FutureWarning about implicit data conversion.
 warnings.simplefilter("ignore", FutureWarning)
@@ -93,9 +92,10 @@ class DeseqDataSet(ad.AnnData):
         Upper threshold for dispersion parameters.
         Note: The threshold that is actually enforced is max(max_disp, len(counts)).
     refit_cooks
-        Whether to refit cooks outliers.
+        Deprecated, has no effect: outlier counts are no longer replaced, as in DESeq2 (>= 1.55.6).
+        Genes with an outlier count are flagged instead, see :meth:`cooks_outlier`.
     min_replicates
-        Minimum number of replicates a condition should have to allow refitting its samples.
+        Deprecated, has no effect: outlier counts are no longer replaced, as in DESeq2 (>= 1.55.6).
     beta_tol
         Stopping criterion for IRWLS.
 
@@ -131,7 +131,6 @@ class DeseqDataSet(ad.AnnData):
         Stores "dispersions" and "LFC", among others.
     layers
         Key-indexed multi-dimensional arrays aligned to dimensions of `X`, e.g. "cooks".
-        If outliers were replaced, "replace_counts" stores the counts with the replaced outliers.
     n_processes
         Number of cpus to use for multiprocessing.
     quiet
@@ -179,8 +178,8 @@ class DeseqDataSet(ad.AnnData):
         min_mu: float = 0.5,
         min_disp: float = 1e-8,
         max_disp: float = 10.0,
-        refit_cooks: bool = True,
-        min_replicates: int = 7,
+        refit_cooks: bool | None = None,
+        min_replicates: int | None = None,
         beta_tol: float = 1e-8,
         n_cpus: int | None = None,
         inference: Inference | None = None,
@@ -265,8 +264,14 @@ class DeseqDataSet(ad.AnnData):
         self.min_mu = min_mu
         self.min_disp = min_disp
         self.max_disp = np.maximum(max_disp, self.n_obs)
-        self.refit_cooks = refit_cooks
-        self.min_replicates = min_replicates
+        if refit_cooks is not None or min_replicates is not None:
+            warnings.warn(
+                "refit_cooks and min_replicates are deprecated and have no effect: outlier counts are no longer "
+                "replaced, as in DESeq2 (>= 1.55.6). Genes with an outlier count are flagged instead, and their "
+                "p-values set to NaN by DeseqStats. These arguments will be removed in a future release.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.beta_tol = beta_tol
         self.quiet = quiet
         self.low_memory = low_memory
@@ -298,17 +303,6 @@ class DeseqDataSet(ad.AnnData):
     def non_zero_genes(self) -> pd.Index:
         """Index of genes that have non-uniformly zero counts and no NaN counts."""
         return self.var_names[self.var["non_zero"]]
-
-    @property
-    def counts_to_refit(self) -> ad.AnnData:
-        """Read counts after replacement, containing only genes for which dispersions and LFCs must be fitted again."""
-        refitted = self.var["refitted"].to_numpy()
-        return ad.AnnData(X=self.layers["replace_counts"][:, refitted], obs=self.obs, var=self.var[refitted])
-
-    @property
-    def new_all_zeroes_genes(self) -> pd.Index:
-        """Genes which have only zero counts after outlier replacement."""
-        return self.var_names[self.var["replaced"] & ~self.var["refitted"]]
 
     @property
     def variables(self):
@@ -507,11 +501,6 @@ class DeseqDataSet(ad.AnnData):
         self.fit_LFC()
         # Compute Cooks distances to find outliers
         self.calculate_cooks()
-
-        if self.refit_cooks:
-            # Replace outlier counts, and refit dispersions and LFCs
-            # for genes that had outliers replaced
-            self.refit()
 
         # Compute gene mask for cooks outliers
         self.cooks_outlier()
@@ -982,24 +971,16 @@ class DeseqDataSet(ad.AnnData):
             logger.info("... done in %.2f seconds.", time.time() - start)
 
     def refit(self) -> None:
-        """Refit Cook outliers.
+        """Do nothing, deprecated: outlier counts are no longer replaced, as in DESeq2 (>= 1.55.6).
 
-        Replace values that are filtered out based on the Cooks distance with imputed values, and then re-run the whole DESeq2 pipeline on replaced values.
+        Genes with an outlier count are flagged instead, see :meth:`cooks_outlier`.
         """
-        # Replace outlier counts
-        self._replace_outliers()
-        if not self.quiet:
-            logger.info("Replacing %d outlier genes.", sum(self.var["replaced"]))
-
-        if sum(self.var["replaced"]) > 0:
-            # Refit dispersions and LFCs for genes that had outliers replaced
-            self._refit_without_outliers()
-        else:
-            # Store the fact that no sample was refitted
-            self.var["refitted"] = np.full(
-                self.n_vars,
-                False,
-            )
+        warnings.warn(
+            "refit() is deprecated and has no effect: outlier counts are no longer replaced, as in DESeq2 "
+            "(>= 1.55.6). It will be removed in a future release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     def cooks_outlier(self):
         """Filter p-values based on Cooks outliers."""
@@ -1016,13 +997,7 @@ class DeseqDataSet(ad.AnnData):
 
         # If for a gene there are 3 samples or more that have more counts than the
         # maximum cooks sample, don't count this gene as an outlier.
-
-        # Take into account whether we already replaced outliers
-        if self.refit_cooks and (self.var["refitted"].sum() > 0) and "replace_cooks" in self.layers.keys():
-            cooks_outlier = (self.layers["replace_cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
-
-        else:
-            cooks_outlier = (self.layers["cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
+        cooks_outlier = (self.layers["cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
 
         design_matrix = self.obsm["design_matrix"]
         if design_matrix.shape[1] == 2 and len(design_matrix.value_counts()) == 2:
@@ -1033,9 +1008,6 @@ class DeseqDataSet(ad.AnnData):
 
         if self.low_memory:
             del self.layers["cooks"]
-
-        if self.low_memory and "replace_cooks" in self.layers.keys():
-            del self.layers["replace_cooks"]
 
         self.var["_pvalue_cooks_outlier"] = cooks_outlier
         return self.var["_pvalue_cooks_outlier"]
@@ -1301,151 +1273,6 @@ class DeseqDataSet(ad.AnnData):
         low, high = np.nanquantile(fitted_counts.mean(axis=0), [0.95, 0.999])
         scale = (np.log2(high) - np.log2(low)) / (spline(np.arcsinh(high)) - spline(np.arcsinh(low)))
         return scale * (spline(np.arcsinh(normed_counts)) - spline(np.arcsinh(low))) + np.log2(low)
-
-    def _replace_outliers(self) -> None:
-        """Replace values that are filtered out (based on Cooks) with imputed values."""
-        # Check that cooks distances are available. If not, compute them.
-        if "cooks" not in self.layers:
-            self.calculate_cooks()
-
-        num_samples = self.n_obs
-        num_vars = self.obsm["design_matrix"].shape[1]
-
-        # Check whether cohorts have enough samples to allow refitting
-        self.obs["replaceable"] = n_or_more_replicates(self.obsm["design_matrix"], self.min_replicates).values
-
-        if self.obs["replaceable"].sum() == 0:
-            # No sample can be replaced. Set self.replaced to False and exit.
-            self.var["replaced"] = np.full(
-                self.n_vars,
-                False,
-            )
-            return
-
-        # Get positions of counts with cooks above threshold
-        cooks_cutoff = f.ppf(0.99, num_vars, num_samples - num_vars)
-        idx = self.layers["cooks"] > cooks_cutoff
-        self.var["replaced"] = idx.any(axis=0)
-
-        if sum(self.var["replaced"] > 0):
-            # Compute replacement counts: trimmed means * size_factors
-            counts_to_refit_X = np.array(self.X[:, self.var["replaced"]])
-
-            trim_base_mean = pd.DataFrame(
-                np.asarray(
-                    trimmed_mean(
-                        counts_to_refit_X / self.obs["size_factors"].to_numpy()[:, None],
-                        trim=0.2,
-                        axis=0,
-                    )
-                ),
-                index=self.var_names[self.var["replaced"]],
-            )
-
-            replacement_counts = (
-                pd.DataFrame(
-                    trim_base_mean.values * self.obs["size_factors"].values,
-                    index=self.var_names[self.var["replaced"]],
-                    columns=self.obs_names,
-                )
-                .astype(int)
-                .T
-            )
-
-            counts_to_refit_X[self.obs["replaceable"].to_numpy()[:, None] & idx[:, self.var["replaced"]]] = (
-                replacement_counts.values[self.obs["replaceable"].to_numpy()[:, None] & idx[:, self.var["replaced"]]]
-            )
-            self.layers["replace_counts"] = np.array(self.X)
-            self.layers["replace_counts"][:, self.var["replaced"]] = counts_to_refit_X
-
-    def _refit_without_outliers(
-        self,
-    ) -> None:
-        """Re-run the whole DESeq2 pipeline with replaced outliers."""
-        assert self.refit_cooks, "Trying to refit Cooks outliers but the 'refit_cooks' flag is set to False"
-
-        # Check that _replace_outliers() was previously run.
-        if "replaced" not in self.var:
-            self._replace_outliers()
-
-        # Only refit genes for which replacing outliers hasn't resulted in all zeroes
-        new_all_zeroes = (self.layers["replace_counts"][:, self.var["replaced"]] == 0).all(axis=0)
-
-        self.var["refitted"] = self.var["replaced"].copy()
-        # Only replace if genes are not all zeroes after outlier replacement
-        self.var.loc[self.var["refitted"], "refitted"] = ~new_all_zeroes
-
-        # Take into account new all-zero genes
-        if new_all_zeroes.sum() > 0:
-            self.var.loc[self.new_all_zeroes_genes, "_normed_means"] = 0
-            self.varm["LFC"].loc[self.new_all_zeroes_genes, :] = 0
-
-        if self.var["refitted"].sum() == 0:  # if no gene can be refitted, we can skip
-            return
-
-        if isinstance(self.new_all_zeroes_genes, pd.MultiIndex):
-            raise ValueError
-
-        counts_to_refit = self.counts_to_refit
-        sub_dds = DeseqDataSet(
-            counts=pd.DataFrame(
-                cast(np.ndarray, counts_to_refit.X),
-                index=counts_to_refit.obs_names,
-                columns=counts_to_refit.var_names,
-            ),
-            metadata=self.obs,
-            design=self.design,
-            min_mu=self.min_mu,
-            min_disp=self.min_disp,
-            max_disp=self.max_disp,
-            refit_cooks=self.refit_cooks,
-            min_replicates=self.min_replicates,
-            beta_tol=self.beta_tol,
-            inference=self.inference,
-            quiet=self.quiet,
-        )
-
-        # Use the same size factors
-        sub_dds.obs["size_factors"] = counts_to_refit.obs["size_factors"]
-        sub_dds.layers["normed_counts"] = sub_dds.X / sub_dds.obs["size_factors"].to_numpy()[:, None]
-
-        # Estimate gene-wise dispersions.
-        sub_dds.fit_genewise_dispersions()
-
-        # Compute trend dispersions.
-        # Note: the trend curve is not refitted.
-        sub_dds.uns["disp_function_type"] = self.uns["disp_function_type"]
-        if sub_dds.uns["disp_function_type"] == "parametric":
-            sub_dds.uns["trend_coeffs"] = self.uns["trend_coeffs"]
-        elif sub_dds.uns["disp_function_type"] == "mean":
-            sub_dds.uns["mean_disp"] = self.uns["mean_disp"]
-        elif sub_dds.uns["disp_function_type"] == "local":
-            sub_dds.uns["local_trend"] = self.uns["local_trend"]
-        sub_dds.var["_normed_means"] = sub_dds.layers["normed_counts"].mean(axis=0)
-        # Reshape in case there's a single gene to refit
-        sub_dds.var["fitted_dispersions"] = sub_dds.disp_function(sub_dds.var["_normed_means"])
-
-        # Estimate MAP dispersions.
-        # Note: the prior variance is not recomputed.
-        sub_dds.uns["_squared_logres"] = self.uns["_squared_logres"]
-        sub_dds.uns["prior_disp_var"] = self.uns["prior_disp_var"]
-
-        sub_dds.fit_MAP_dispersions()
-
-        # Estimate log-fold changes (in natural log scale)
-        sub_dds.fit_LFC()
-
-        # Replace values in main object
-        self.var.loc[self.var["refitted"], "_normed_means"] = sub_dds.var["_normed_means"]
-        self.varm["LFC"][self.var["refitted"]] = sub_dds.varm["LFC"]
-        self.var.loc[self.var["refitted"], "genewise_dispersions"] = sub_dds.var["genewise_dispersions"]
-        self.var.loc[self.var["refitted"], "fitted_dispersions"] = sub_dds.var["fitted_dispersions"]
-        self.var.loc[self.var["refitted"], "dispersions"] = sub_dds.var["dispersions"]
-
-        self.layers["replace_cooks"] = self.layers["cooks"].copy()
-
-        for col in np.where(self.var["refitted"])[0]:
-            self.layers["replace_cooks"][self.obs["replaceable"], col] = 0.0
 
     def _fit_iterate_size_factors(self, niter: int = 10, quant: float = 0.95) -> None:
         """

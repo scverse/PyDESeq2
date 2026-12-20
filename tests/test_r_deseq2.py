@@ -65,7 +65,8 @@ def run_r_deseq2(counts_df, metadata, design, contrast, deseq_kwargs, results_kw
         dimnames=ro.r["list"](ro.StrVector(counts_df.columns), ro.StrVector(counts_df.index)),
     )
     dds = r_deseq2.DESeqDataSetFromMatrix(countData=counts, colData=col_data, design=ro.Formula(design))
-    dds = r_deseq2.DESeq(dds, quiet=True, **deseq_kwargs)
+    # outlier replacement was removed from DESeq2 (>= 1.55.6), turn it off for earlier versions
+    dds = r_deseq2.DESeq(dds, quiet=True, minReplicatesForReplace=np.inf, **deseq_kwargs)
     if isinstance(contrast, str):
         res = r_deseq2.results(dds, name=contrast, **results_kwargs)
     else:
@@ -134,28 +135,24 @@ def test_lrt(dataset, design, reduced, contrast):
     assert (abs(r_res.stat - res.stat) / r_res.stat).max() < 2e-3
 
 
-@pytest.mark.parametrize(
-    ("dds_kwargs", "deseq_kwargs"),
-    [({}, {}), ({"refit_cooks": False}, {"minReplicatesForReplace": np.inf})],
-)
-def test_lrt_outlier(dds_kwargs, deseq_kwargs):
-    """Test that the likelihood ratio test of PyDESeq2 matches DESeq2 when a count is replaced or filtered as an outlier."""
+def test_lrt_outlier():
+    """Test that the likelihood ratio test of PyDESeq2 matches DESeq2 when a count is flagged as an outlier."""
     counts_df, metadata = load_data("synthetic")
     counts_df = counts_df.copy()
     counts_df.iloc[3, 1] = 2000
     design, reduced, contrast = "~group + condition", "~group", ["condition", "B", "A"]
 
-    res = run_pydeseq2(counts_df, metadata, design, contrast, dds_kwargs, {"reduced": reduced})
-    r_res = run_r_deseq2(
-        counts_df, metadata, design, contrast, {"test": "LRT", "reduced": ro.Formula(reduced), **deseq_kwargs}, {}
-    )
+    res = run_pydeseq2(counts_df, metadata, design, contrast, {}, {"reduced": reduced})
+    r_res = run_r_deseq2(counts_df, metadata, design, contrast, {"test": "LRT", "reduced": ro.Formula(reduced)}, {})
+
+    assert np.isnan(res.loc["gene2", "pvalue"])
 
     assert_res_almost_equal(res, r_res)
     assert (abs(r_res.stat - res.stat) / r_res.stat).max() < 2e-3
 
 
-def test_new_all_zeroes():
-    """Test that PyDESeq2 matches DESeq2 for a gene that outlier replacement leaves with only zero counts."""
+def test_single_nonzero_count():
+    """Test that PyDESeq2 matches DESeq2 for a gene with a single non-zero count, flagged as an outlier."""
     counts_df, metadata = load_data("synthetic")
     counts_df = counts_df.copy()
     counts_df["gene5"] = 0
@@ -165,7 +162,9 @@ def test_new_all_zeroes():
     res = run_pydeseq2(counts_df, metadata, design, contrast, {}, {})
     r_res = run_r_deseq2(counts_df, metadata, design, contrast, {}, {})
 
-    assert_res_almost_equal(res, r_res)
+    # The LFC of gene5 diverges, as all its counts in condition B are zero
+    assert np.isnan(res.loc["gene5", "pvalue"]) and np.isnan(r_res.loc["gene5", "pvalue"])
+    assert_res_almost_equal(res.drop(index="gene5"), r_res.drop(index="gene5"))
 
 
 @pytest.mark.parametrize(
