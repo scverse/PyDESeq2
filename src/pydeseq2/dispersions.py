@@ -41,6 +41,7 @@ def dispersion_trend(
         return coeffs[0] + coeffs[1] / normed_mean
 
 
+# TODO: no longer used, except by robust_method_of_moments_disp, itself no longer used. Marked for later removal.
 def trimmed_cell_variance(counts: np.ndarray, cells: pd.Series) -> np.ndarray:
     """Return trimmed variance of counts according to condition.
 
@@ -85,6 +86,7 @@ def trimmed_cell_variance(counts: np.ndarray, cells: pd.Series) -> np.ndarray:
     return varEst.max(axis=0)
 
 
+# TODO: no longer used, except by robust_method_of_moments_disp, itself no longer used. Marked for later removal.
 def trimmed_variance(x: np.ndarray, trim: float = 0.125, axis: int = 0) -> float | np.ndarray:
     """Return trimmed variance.
 
@@ -208,7 +210,10 @@ def fit_alpha_mle(
         bounds=([(np.log(min_disp), np.log(max_disp))] if optimizer == "L-BFGS-B" else None),
     )
 
-    if res.success:
+    # As in DESeq2 (>= 1.55.18), use the grid search if the optimizer started at min_disp
+    # (rough estimate <= 0): there the gradient wrt log(alpha) is ~0, so the optimizer stops
+    # at min_disp even if the Cox-Reid adjusted likelihood has its maximum above it.
+    if res.success and alpha_hat > min_disp:
         return min_disp if loss(np.log(min_disp)) <= res.fun else np.exp(res.x[0]), res.success
     else:
         return (
@@ -225,7 +230,7 @@ def fit_alpha_mle(
                     prior_reg=prior_reg,
                 )
             ),
-            res.success,
+            False,
         )
 
 
@@ -294,6 +299,7 @@ def fit_moments_dispersions(normed_counts: np.ndarray, size_factors: np.ndarray)
     return np.nan_to_num((sigma - s_mean_inv * mu) / mu**2)
 
 
+# TODO: no longer used, since Cook's distance uses pydeseq2.cooks.cooks_dispersion (as in DESeq2 >= 1.55.17). Marked for later removal.
 def robust_method_of_moments_disp(normed_counts: np.ndarray, design_matrix: pd.DataFrame) -> np.ndarray:
     """Perform dispersion estimation using a method of trimmed moments.
 

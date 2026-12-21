@@ -124,7 +124,6 @@ dds = DeseqDataSet(
     counts=counts_df,
     metadata=metadata,
     design="~condition",
-    refit_cooks=True,
     inference=inference,
 )
 
