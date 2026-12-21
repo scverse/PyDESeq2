@@ -58,7 +58,7 @@ def test_fit_alpha_mle_lower_bound():
 
 
 def test_fit_alpha_mle_start_at_lower_bound():
-    """Test that a dispersion fit starting at its lower bound, where the gradient wrt log(alpha) is ~0, is refit with the grid search, as in DESeq2 (>= 1.55.11)."""
+    """Test that a dispersion fit starting at its lower bound, where the gradient wrt log(alpha) is ~0, is refit with the grid search, as in DESeq2 (>= 1.55.18)."""
     counts = np.array([19, 26, 14, 18, 14, 23])
     design = np.column_stack([np.ones(6), np.repeat([0, 1], 3)])
     mu = np.repeat([counts[:3].mean(), counts[3:].mean()], 3)

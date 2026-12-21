@@ -41,6 +41,7 @@ def test_valid_counts(counts: pd.DataFrame | np.ndarray) -> None:
         )
 
 
+# TODO: no longer used, except by robust_method_of_moments_disp, itself no longer used: eligibility for Cook's outliers is now pydeseq2.cooks.cooks_eligible. Marked for later removal.
 def n_or_more_replicates(design_matrix: pd.DataFrame, min_replicates: int) -> pd.Series:
     """
     Return a  series indicating whether samples have a minimum number of replicates.

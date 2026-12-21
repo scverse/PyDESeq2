@@ -190,11 +190,10 @@ def test_deseq_independent_filtering_curve_fit(fit_type, counts_df, metadata, to
 
 def test_parametric_trend_min_disp():
     """Test that the parametric trend is fitted without the genes whose gene-wise dispersion is at its lower bound, as in DESeq2."""
-    # TODO: with Poisson counts for the null genes, as before, about half of them now have
-    # gene-wise dispersions above 100 * min_disp (the grid search for genes starting at min_disp,
-    # as in DESeq2 >= 1.55.11) and the trend falls back to local. DESeq2 1.55.17 keeps a parametric
-    # trend there, as it only runs the grid search when its line search stops after one iteration.
-    # Revisit this divergence, then the data of this test (underdispersed binomial counts for now).
+    # The null genes are underdispersed (binomial counts), so that most gene-wise dispersions are
+    # at their lower bound. With Poisson counts, about half of them have gene-wise dispersions above
+    # 100 * min_disp (the grid search for genes starting at min_disp, as in DESeq2 >= 1.55.18), and
+    # the trend falls back to local, as in DESeq2.
     rng = np.random.default_rng(0)
     means = np.repeat(rng.lognormal(5, 1, (8, 300)), 2, axis=0)
     counts = rng.binomial(np.round(2 * means).astype(int), 0.5)

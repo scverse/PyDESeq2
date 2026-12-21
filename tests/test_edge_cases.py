@@ -450,7 +450,10 @@ def test_few_samples_and_outlier():
 
 
 def test_single_nonzero_count_gene():
-    """Test that a gene with a single non-zero count is flagged as an outlier, with a NaN p-value."""
+    """Test that a gene with a single non-zero count is not flagged as an outlier, as in DESeq2 (>= 1.55.17).
+
+    The dispersion of its Cook's distance is shrunk toward the trend at its robust mean, of at least 5 normalized counts.
+    """
     counts_df = load_example_data(
         modality="raw_counts",
         dataset="synthetic",
@@ -482,10 +485,8 @@ def test_single_nonzero_count_gene():
     ds = DeseqStats(dds, contrast=["condition", "B", "A"])
     ds.summary()
 
-    assert dds.cooks_outlier()["geneX"]
-    assert ds.results_df.loc["geneX", "baseMean"] > 0
-    assert np.isnan(ds.results_df.loc["geneX", "pvalue"])
-    assert np.isnan(ds.results_df.loc["geneX", "padj"])
+    assert not dds.cooks_outlier()["geneX"]
+    assert not np.isnan(ds.results_df.loc["geneX", "pvalue"])
 
 
 @pytest.mark.parametrize("kwargs", [{"refit_cooks": True}, {"refit_cooks": False}, {"min_replicates": 7}])
