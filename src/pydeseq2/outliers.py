@@ -102,7 +102,7 @@ def sample_groups(obs: pd.DataFrame, intgroup: list[str]) -> pd.Categorical:
     The groups are ordered by the levels of the variables (their categories if categorical, otherwise sorted).
     """
     factors = [pd.Categorical(obs[v]) for v in intgroup]
-    labels = [" : ".join(map(str, levels)) for levels in zip(*factors, strict=True)]
+    labels: list[object] = [" : ".join(map(str, levels)) for levels in zip(*factors, strict=True)]
     order = [" : ".join(map(str, levels)) for levels in itertools.product(*(x.categories for x in factors))]
     present = set(labels)
     return pd.Categorical(labels, categories=[g for g in order if g in present])
@@ -148,7 +148,7 @@ class OutlierSummary:
 
     @property
     def _has_cooks(self) -> bool:
-        return not np.isnan(self.cooks_cutoff) and self.per_sample["cooks_total"].notna().any()
+        return not np.isnan(self.cooks_cutoff) and bool(self.per_sample["cooks_total"].notna().any())
 
     @property
     def _has_robust(self) -> bool:
@@ -482,7 +482,7 @@ def robust_gene_fit(
     y = np.log2(normed_counts + 1)
     if facet_by is None:
         design_matrix = pd.get_dummies(groups).to_numpy(dtype=float)
-        bins = None
+        bins: pd.Categorical | None = None
     else:
         values = dds.obs[facet_by] if facet_by in dds.obs else None
         if values is None or not pd.api.types.is_numeric_dtype(values):
@@ -491,7 +491,7 @@ def robust_gene_fit(
         if len(breaks) < 3:
             raise ValueError("facet_by has too few distinct values for nbins.")
         design_matrix = dds.obsm["design_matrix"].to_numpy(dtype=float)
-        bins = pd.cut(values.to_numpy(), breaks, include_lowest=True, precision=2)
+        bins = pd.cut(values.to_numpy(dtype=float), breaks.tolist(), include_lowest=True, precision=2)
 
     alpha0 = 0.0
     if "genewise_dispersions" in dds.var:
@@ -515,7 +515,7 @@ def robust_gene_fit(
         index=dds.obs_names.rename("sample"),
     )
     if bins is not None:
-        df.insert(1, "bin", bins)
+        df.insert(1, "bin", pd.Series(bins, index=df.index))
     return df.sort_values(["group"] if bins is None else ["bin", "group"], kind="stable")
 
 

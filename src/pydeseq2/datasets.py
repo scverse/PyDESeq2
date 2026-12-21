@@ -281,7 +281,7 @@ def _add_outliers(
     m, n = counts.shape
     w = np.exp(rng.normal(0, params["sample_sd"], m))
     rate = w / w.sum() * params["gene_frac"] * params["mean_samples_geometric"]
-    positive = rng.random(m) < params["positive_frac"]
+    positive = rng.random(int(m)) < params["positive_frac"]
     direction = np.where(positive, 1.0, -1.0)
     log2fc = np.zeros((m, n))
     for i in rng.choice(n, round(params["gene_frac"] * n), replace=False):

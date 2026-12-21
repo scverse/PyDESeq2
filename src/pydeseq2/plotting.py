@@ -328,7 +328,7 @@ def make_outlier_ecdf_plot(
     for i in np.flatnonzero(~info["labeled"].to_numpy()):
         ax.step(*ecdf(i), where="post", color="0.75", lw=0.8)
     for j, i in enumerate(labeled):
-        ax.step(*ecdf(i), where="post", color=colors(j % 10), lw=1.2, label=info.index[i])
+        ax.step(*ecdf(i), where="post", color=colors(j % 10), lw=1.2, label=info.index[int(i)])
     ax.axvline(cutoff, color="black", linestyle="--", lw=0.8)
 
     # the x axis ends past the 99.9th percentile of the labeled samples (not the maximum, as a single extreme value

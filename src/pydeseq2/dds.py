@@ -1295,6 +1295,7 @@ class DeseqDataSet(ad.AnnData):
         counts = (self.layers["normed_counts"] if normalized else np.asarray(self.X))[:, index]
         if pseudocount is None:
             pseudocount = 0.5 if log else 0.0
+        groups: np.ndarray | pd.Categorical
         if len(intgroup) == 1 and pd.api.types.is_numeric_dtype(self.obs[intgroup[0]]):
             groups = self.obs[intgroup[0]].to_numpy()
         else:
