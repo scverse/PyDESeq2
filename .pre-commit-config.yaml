@@ -47,7 +47,7 @@ repos:
       - id: mypy
         pass_filenames: false
         args: [src/pydeseq2, --ignore-missing-imports]
-        additional_dependencies: [pandas-stubs, scipy-stubs]
+        additional_dependencies: [pandas-stubs==3.1.2.261202, scipy-stubs==1.18.1.1]
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.32.0
