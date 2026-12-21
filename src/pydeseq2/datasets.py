@@ -14,7 +14,7 @@ import pydeseq2
 if TYPE_CHECKING:
     from pydeseq2.dds import DeseqDataSet
 
-#: Default parameters of the outliers of :func:`make_example_dataset`.
+# Default parameters of the outliers of :func:`make_example_dataset`.
 DEFAULT_OUTLIER_PARAMS = {
     "gene_frac": 0.05,
     "mean_samples_geometric": 2.0,
@@ -24,7 +24,7 @@ DEFAULT_OUTLIER_PARAMS = {
     "positive_frac": 0.5,
 }
 
-#: Default parameters of the batch effect of :func:`make_example_dataset`.
+# Default parameters of the batch effect of :func:`make_example_dataset`.
 DEFAULT_BATCH_PARAMS = {"gene_frac": 0.8, "effect_sd": 0.25, "shift": 1.0}
 
 

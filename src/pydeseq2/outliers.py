@@ -123,11 +123,12 @@ class OutlierSummary:
     n_tested_rows: int
     #: Number of genes with a Cook's distance above the cutoff in any sample, eligible or not.
     n_large_cooks_rows: int
-    #: One row per sample: the variables of the design, whether the sample is eligible for flagging, and the number of
-    #: genes in which the sample has an outlier, in total and split into counts above (large) and below (drop-out) the
-    #: fit, by Cook's distance (``cooks_*``, NA for samples which are not eligible) and by the robust residuals
-    #: (``robust_*``, if :meth:`add_robust_residuals() <pydeseq2.dds.DeseqDataSet.add_robust_residuals>` was run,
-    #: with ``robust_tested``, the number of genes with a residual).
+    #: Table with one row per sample, giving the variables of the design, whether the sample is eligible for flagging,
+    #: and the number of genes in which the sample has an outlier, in total and split into counts above (large) and
+    #: below (drop-out) the fit, by Cook's distance (``cooks_*``, NA for samples which are not eligible) and by the
+    #: robust residuals (``robust_*``, if :meth:`add_robust_residuals()
+    #: <pydeseq2.dds.DeseqDataSet.add_robust_residuals>` was run, with ``robust_tested``, the number of genes with a
+    #: residual).
     per_sample: pd.DataFrame
     #: Threshold on the absolute robust residuals (``None`` if robust residuals are not available).
     robust_cutoff: float | None = None
