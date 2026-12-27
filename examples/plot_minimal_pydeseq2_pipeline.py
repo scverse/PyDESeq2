@@ -138,7 +138,6 @@ dds = DeseqDataSet(
     counts=counts_df,
     metadata=metadata,
     design="~condition",
-    refit_cooks=True,
     inference=inference,
     # n_cpus=8, # n_cpus can be specified here or in the inference object
 )
@@ -160,13 +159,9 @@ dds = DeseqDataSet(
 #
 # Several other arguments may be optionally specified (see the :doc:`API documentation
 # </generated/pydeseq2.dds.DeseqDataSet>`).
-# Among those, the ``refit_cooks`` argument (set to ``True`` by default), controls
-# whether Cooks outlier should be refitted (which is advised, in general) and ``n_cpus``
-# sets the number of CPUs to use for computation. Here, we use 8 threads. Feel free to
-# adapt this to your setup or to set to ``None`` to use all available CPUs.
-#
-# .. note::
-#     In the case of the provided synthetic data, there won't be any Cooks outliers.
+# Among those, ``n_cpus`` sets the number of CPUs to use for computation.
+# Here, we use 8 threads. Feel free to adapt this to your setup or to set to
+# ``None`` to use all available CPUs.
 #
 # Once a :class:`DeseqDataSet` was initialized,
 # we may run the :meth:`deseq2() <DeseqDataSet.deseq2>` method
@@ -377,7 +372,6 @@ dds = DeseqDataSet(
     counts=counts_df,
     metadata=metadata,
     design="~group + condition",
-    refit_cooks=True,
     inference=inference,
 )
 # %%

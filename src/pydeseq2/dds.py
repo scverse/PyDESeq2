@@ -18,13 +18,28 @@ from scipy.stats import f  # type: ignore
 from scipy.stats import trim_mean  # type: ignore
 
 from pydeseq2._logging import logger
+from pydeseq2.cooks import asymptotic_dispersion
+from pydeseq2.cooks import cooks_dispersion
+from pydeseq2.cooks import cooks_eligible
+from pydeseq2.cooks import masked_cooks
 from pydeseq2.default_inference import DefaultInference
 from pydeseq2.dispersions import dispersion_trend
-from pydeseq2.dispersions import robust_method_of_moments_disp
 from pydeseq2.distributions import nb_nll
 from pydeseq2.inference import Inference
-from pydeseq2.misc import n_or_more_replicates
 from pydeseq2.misc import test_valid_counts
+from pydeseq2.outliers import OutlierSummary
+from pydeseq2.outliers import detect_outliers
+from pydeseq2.outliers import gene_index
+from pydeseq2.outliers import max_eligible_cooks
+from pydeseq2.outliers import outlier_tail_quantiles
+from pydeseq2.outliers import pca_robust_residuals
+from pydeseq2.outliers import resolve_intgroup
+from pydeseq2.outliers import robust_gene_fit
+from pydeseq2.outliers import robust_residuals
+from pydeseq2.outliers import sample_groups
+from pydeseq2.plotting import make_counts_plot
+from pydeseq2.plotting import make_outlier_ecdf_plot
+from pydeseq2.plotting import make_outlier_gene_plot
 from pydeseq2.plotting import make_rle_plot
 from pydeseq2.plotting import make_scatter
 from pydeseq2.preprocessing import deseq2_norm_fit
@@ -32,7 +47,6 @@ from pydeseq2.preprocessing import deseq2_norm_transform
 from pydeseq2.stats import fit_local_regression
 from pydeseq2.stats import mean_absolute_deviation
 from pydeseq2.stats import predict_local_regression
-from pydeseq2.stats import trimmed_mean
 
 # Ignore AnnData's FutureWarning about implicit data conversion.
 warnings.simplefilter("ignore", FutureWarning)
@@ -93,9 +107,10 @@ class DeseqDataSet(ad.AnnData):
         Upper threshold for dispersion parameters.
         Note: The threshold that is actually enforced is max(max_disp, len(counts)).
     refit_cooks
-        Whether to refit cooks outliers.
+        Deprecated, has no effect: outlier counts are no longer replaced, as in DESeq2 (>= 1.55.6).
+        Genes with an outlier count are flagged instead, see :meth:`cooks_outlier`.
     min_replicates
-        Minimum number of replicates a condition should have to allow refitting its samples.
+        Deprecated, has no effect: outlier counts are no longer replaced, as in DESeq2 (>= 1.55.6).
     beta_tol
         Stopping criterion for IRWLS.
 
@@ -131,7 +146,6 @@ class DeseqDataSet(ad.AnnData):
         Stores "dispersions" and "LFC", among others.
     layers
         Key-indexed multi-dimensional arrays aligned to dimensions of `X`, e.g. "cooks".
-        If outliers were replaced, "replace_counts" stores the counts with the replaced outliers.
     n_processes
         Number of cpus to use for multiprocessing.
     quiet
@@ -179,8 +193,8 @@ class DeseqDataSet(ad.AnnData):
         min_mu: float = 0.5,
         min_disp: float = 1e-8,
         max_disp: float = 10.0,
-        refit_cooks: bool = True,
-        min_replicates: int = 7,
+        refit_cooks: bool | None = None,
+        min_replicates: int | None = None,
         beta_tol: float = 1e-8,
         n_cpus: int | None = None,
         inference: Inference | None = None,
@@ -265,8 +279,14 @@ class DeseqDataSet(ad.AnnData):
         self.min_mu = min_mu
         self.min_disp = min_disp
         self.max_disp = np.maximum(max_disp, self.n_obs)
-        self.refit_cooks = refit_cooks
-        self.min_replicates = min_replicates
+        if refit_cooks is not None or min_replicates is not None:
+            warnings.warn(
+                "refit_cooks and min_replicates are deprecated and have no effect: outlier counts are no longer "
+                "replaced, as in DESeq2 (>= 1.55.6). Genes with an outlier count are flagged instead, and their "
+                "p-values set to NaN by DeseqStats. These arguments will be removed in a future release.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.beta_tol = beta_tol
         self.quiet = quiet
         self.low_memory = low_memory
@@ -298,17 +318,6 @@ class DeseqDataSet(ad.AnnData):
     def non_zero_genes(self) -> pd.Index:
         """Index of genes that have non-uniformly zero counts and no NaN counts."""
         return self.var_names[self.var["non_zero"]]
-
-    @property
-    def counts_to_refit(self) -> ad.AnnData:
-        """Read counts after replacement, containing only genes for which dispersions and LFCs must be fitted again."""
-        refitted = self.var["refitted"].to_numpy()
-        return ad.AnnData(X=self.layers["replace_counts"][:, refitted], obs=self.obs, var=self.var[refitted])
-
-    @property
-    def new_all_zeroes_genes(self) -> pd.Index:
-        """Genes which have only zero counts after outlier replacement."""
-        return self.var_names[self.var["replaced"] & ~self.var["refitted"]]
 
     @property
     def variables(self):
@@ -507,11 +516,6 @@ class DeseqDataSet(ad.AnnData):
         self.fit_LFC()
         # Compute Cooks distances to find outliers
         self.calculate_cooks()
-
-        if self.refit_cooks:
-            # Replace outlier counts, and refit dispersions and LFCs
-            # for genes that had outliers replaced
-            self.refit()
 
         # Compute gene mask for cooks outliers
         self.cooks_outlier()
@@ -929,6 +933,11 @@ class DeseqDataSet(ad.AnnData):
         """Compute Cook's distance for outlier detection.
 
         Measures the contribution of a single entry to the output of LFC estimation.
+        As in DESeq2 (>= 1.55.17), the dispersion in the variance is estimated so that it is not inflated by outlier
+        counts, see :func:`cooks_dispersion() <pydeseq2.cooks.cooks_dispersion>`, and stored in
+        ``var["cooks_dispersions"]``.
+        For the counts left out of that estimate, Cook's distance is also computed against a fit to the other samples,
+        see :func:`masked_cooks() <pydeseq2.cooks.masked_cooks>`, and the larger of the two is used.
         """
         # Check that MAP dispersions are available. If not, compute them.
         if "dispersions" not in self.var:
@@ -938,104 +947,95 @@ class DeseqDataSet(ad.AnnData):
             logger.info("Calculating cook's distance...")
 
         start = time.time()
-        num_vars = self.obsm["design_matrix"].shape[-1]
+        design_matrix = self.obsm["design_matrix"].to_numpy(dtype=float)
+        num_vars = design_matrix.shape[-1]
+        non_zero = self.var["non_zero"].to_numpy()
+        size_factors = self.obs["size_factors"].to_numpy()
+        counts = self.X[:, non_zero]
+        mu = self.obsm["_mu_LFC"]
+        hat_diagonals = self.obsm["_hat_diagonals"]
 
-        # Calculate dispersion
-        dispersions = robust_method_of_moments_disp(
-            self.layers["normed_counts"][:, self.var["non_zero"]],
-            self.obsm["design_matrix"],
+        # Calculate the dispersion used for Cook's distance
+        has_trend = "fitted_dispersions" in self.var and "disp_function_type" in self.uns
+        dispersions, keep = cooks_dispersion(
+            self.layers["normed_counts"][:, non_zero],
+            size_factors,
+            design_matrix,
+            asymptotic_dispersion(
+                self.var["genewise_dispersions"].to_numpy()[non_zero],
+                self.var["_normed_means"].to_numpy()[non_zero],
+            ),
+            fitted_dispersions=self.var["fitted_dispersions"].to_numpy()[non_zero] if has_trend else None,
+            disp_function=self.disp_function if has_trend else None,
+            prior_disp_var=float(np.asarray(self.uns["prior_disp_var"])) if "prior_disp_var" in self.uns else None,
         )
 
-        # Calculate the squared pearson residuals for non-zero features
-        squared_pearson_res = self.X[:, self.var["non_zero"]] - self.obsm["_mu_LFC"]
-        squared_pearson_res **= 2
+        # Calculate the squared pearson residuals divided by the number of coefficients, times the leverage modifier
+        # H / (1 - H)^2
+        cooks = (counts - mu) ** 2 / (mu + dispersions * mu**2) / num_vars
+        cooks *= hat_diagonals / (1 - hat_diagonals) ** 2
 
-        # Calculate the overdispersion parameter tau
-        V = self.obsm["_mu_LFC"] ** 2
-        V *= dispersions[None, :]
-        V += self.obsm["_mu_LFC"]
-
-        # Calculate r^2 / (tau * num_vars)
-        squared_pearson_res /= V
-        squared_pearson_res /= num_vars
-
-        del V
-
-        # Calculate leverage modifier H / (1 - H)^2
-        diag_mul = 1 - self.obsm["_hat_diagonals"]
-        diag_mul **= 2
-        diag_mul = self.obsm["_hat_diagonals"] / diag_mul
-
-        # Multiply r^2 / (tau * num_vars) by H / (1 - H)^2 to get cook's distance
-        squared_pearson_res *= diag_mul
-
-        del diag_mul
+        # Cook's distance against a fit to the other samples, for the counts left out of the dispersion estimate
+        genes, masked = masked_cooks(
+            counts, size_factors, design_matrix, hat_diagonals, keep, self.var["dispersions"].to_numpy()[non_zero]
+        )
+        cooks[:, genes] = np.fmax(cooks[:, genes], masked)
 
         if self.low_memory:
             del self.obsm["_mu_LFC"]
             del self.obsm["_hat_diagonals"]
 
+        self.var["cooks_dispersions"] = np.full(self.n_vars, np.nan)
+        self.var.loc[non_zero, "cooks_dispersions"] = dispersions
         self.layers["cooks"] = np.full((self.n_obs, self.n_vars), np.nan)
-        self.layers["cooks"][:, self.var["non_zero"]] = squared_pearson_res
+        self.layers["cooks"][:, non_zero] = cooks
 
         if not self.quiet:
             logger.info("... done in %.2f seconds.", time.time() - start)
 
     def refit(self) -> None:
-        """Refit Cook outliers.
+        """Do nothing, deprecated: outlier counts are no longer replaced, as in DESeq2 (>= 1.55.6).
 
-        Replace values that are filtered out based on the Cooks distance with imputed values, and then re-run the whole DESeq2 pipeline on replaced values.
+        Genes with an outlier count are flagged instead, see :meth:`cooks_outlier`.
         """
-        # Replace outlier counts
-        self._replace_outliers()
-        if not self.quiet:
-            logger.info("Replacing %d outlier genes.", sum(self.var["replaced"]))
-
-        if sum(self.var["replaced"]) > 0:
-            # Refit dispersions and LFCs for genes that had outliers replaced
-            self._refit_without_outliers()
-        else:
-            # Store the fact that no sample was refitted
-            self.var["refitted"] = np.full(
-                self.n_vars,
-                False,
-            )
+        warnings.warn(
+            "refit() is deprecated and has no effect: outlier counts are no longer replaced, as in DESeq2 "
+            "(>= 1.55.6). It will be removed in a future release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     def cooks_outlier(self):
-        """Filter p-values based on Cooks outliers."""
+        """Filter p-values based on Cooks outliers.
+
+        A gene is an outlier if its Cook's distance is above the 0.99 quantile of the :math:`F(p, m - p)` distribution
+        for a sample whose leverage in the design is at most 1/3, see
+        :func:`cooks_eligible() <pydeseq2.cooks.cooks_eligible>`, as in DESeq2 (>= 1.55.12).
+        """
         if "_pvalue_cooks_outlier" in self.var.keys():
             return self.var["_pvalue_cooks_outlier"]
 
-        num_samples = self.n_obs
-        num_vars = self.obsm["design_matrix"].shape[-1]
-        cooks_cutoff = f.ppf(0.99, num_vars, num_samples - num_vars)
-
-        # As in DESeq2, only take samples with 3 or more replicates when looking for
-        # max cooks.
-        use_for_max = n_or_more_replicates(self.obsm["design_matrix"], 3)
-
-        # If for a gene there are 3 samples or more that have more counts than the
-        # maximum cooks sample, don't count this gene as an outlier.
-
-        # Take into account whether we already replaced outliers
-        if self.refit_cooks and (self.var["refitted"].sum() > 0) and "replace_cooks" in self.layers.keys():
-            cooks_outlier = (self.layers["replace_cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
-
-        else:
-            cooks_outlier = (self.layers["cooks"][use_for_max, :] > cooks_cutoff).any(axis=0)
-
         design_matrix = self.obsm["design_matrix"]
-        if design_matrix.shape[1] == 2 and len(design_matrix.value_counts()) == 2:
-            pos = self.layers["cooks"][:, cooks_outlier].argmax(0)
+        num_samples, num_vars = design_matrix.shape
+        eligible = cooks_eligible(design_matrix.to_numpy(dtype=float))
+
+        if num_samples > num_vars and eligible.any():
+            cooks_cutoff = f.ppf(0.99, num_vars, num_samples - num_vars)
+            cooks_outlier = (self.layers["cooks"][eligible, :] > cooks_cutoff).any(axis=0)
+        else:
+            cooks_outlier = np.zeros(self.n_vars, dtype=bool)
+
+        # For a single factor with two levels, if a gene has 3 samples or more with more counts than the eligible
+        # sample with the largest Cook's distance, don't count this gene as an outlier.
+        if cooks_outlier.any() and design_matrix.shape[1] == 2 and len(design_matrix.value_counts()) == 2:
+            eligible_idx = np.flatnonzero(eligible)
+            pos = eligible_idx[self.layers["cooks"][eligible_idx][:, cooks_outlier].argmax(0)]
             cooks_outlier[cooks_outlier] = (
                 self.X[:, cooks_outlier] > self.X[:, cooks_outlier][pos, np.arange(len(pos))]
             ).sum(axis=0) < 3
 
         if self.low_memory:
             del self.layers["cooks"]
-
-        if self.low_memory and "replace_cooks" in self.layers.keys():
-            del self.layers["replace_cooks"]
 
         self.var["_pvalue_cooks_outlier"] = cooks_outlier
         return self.var["_pvalue_cooks_outlier"]
@@ -1150,6 +1150,306 @@ class DeseqDataSet(ad.AnnData):
             ax=ax,
             **kwargs,
         )
+
+    def add_robust_residuals(self, min_count: float = 5.0, k: float = 1.345) -> None:
+        r"""Add robust Pearson residuals of the log counts, to find counts which are too large or too small.
+
+        Cook's distance is much less sensitive to counts which are too small, and the GLM fit is pulled toward
+        outliers. Here the expected value is instead a Huber M-estimator regression of
+        :math:`y = \log_2(\textrm{normalized count} + 1)` on the design matrix (for a design with only factors, a robust
+        center of each group), and the residual is divided by the approximate standard deviation of :math:`y`, see
+        :func:`robust_residuals() <pydeseq2.outliers.robust_residuals>`. Its dispersion :math:`\alpha_0` is the median
+        of the gene-wise dispersions of the genes with a mean of normalized counts above the median, a typical gene at
+        high counts (the fitted trend is a mean over genes, so it is inflated by genes with outliers).
+        As in DESeq2's ``addRobustResiduals()``.
+
+        Adds the layers ``"log2_counts"``, ``"log2_robust_fit"`` and ``"robust_pearson"``, which are NaN for genes with
+        only zero counts, and residuals are NaN where the fitted normalized count is below ``min_count``. The
+        residuals are used by :meth:`detect_outliers`, :meth:`pca_robust_residuals` and :meth:`plot_outlier_ecdf`.
+
+        Parameters
+        ----------
+        min_count
+            Minimum fitted normalized count of a residual.
+        k
+            Tuning constant of the Huber weights.
+        """
+        if "genewise_dispersions" not in self.var:
+            raise KeyError("Gene-wise dispersions not found: run deseq2() or fit_genewise_dispersions() first.")
+        design_matrix = self.obsm["design_matrix"].to_numpy(dtype=float)
+        if design_matrix.shape[0] <= design_matrix.shape[1]:
+            raise ValueError("The number of samples must be larger than the number of design coefficients.")
+        non_zero = self.var["non_zero"].to_numpy()
+        alpha0 = asymptotic_dispersion(
+            self.var["genewise_dispersions"].to_numpy()[non_zero], self.var["_normed_means"].to_numpy()[non_zero]
+        )
+        results = robust_residuals(self.layers["normed_counts"][:, non_zero], design_matrix, alpha0, min_count, k)
+        for name, values in zip(("log2_counts", "log2_robust_fit", "robust_pearson"), results, strict=True):
+            self.layers[name] = np.full((self.n_obs, self.n_vars), np.nan)
+            self.layers[name][:, non_zero] = values
+
+    def pca_robust_residuals(self, n: int = 4) -> tuple[pd.DataFrame, pd.Series]:
+        """Principal component analysis of the samples, on the robust Pearson residuals.
+
+        Samples with many outlier counts, or which differ from what is expected in many genes, are expected to
+        separate from the others, see :func:`pca_robust_residuals() <pydeseq2.outliers.pca_robust_residuals>`.
+        Requires :meth:`add_robust_residuals`.
+
+        Parameters
+        ----------
+        n
+            Number of principal components.
+
+        Returns
+        -------
+        components
+            The principal components of each sample (samples x components).
+        fraction_variance
+            Fraction of the variance explained by each component.
+        """
+        if "robust_pearson" not in self.layers:
+            raise KeyError("Robust residuals not found: run add_robust_residuals() first.")
+        pcs, fraction = pca_robust_residuals(self.layers["robust_pearson"], n)
+        names = [f"PC{i + 1}" for i in range(pcs.shape[1])]
+        return pd.DataFrame(pcs, index=self.obs_names, columns=names), pd.Series(fraction, index=names)
+
+    def detect_outliers(self, cooks_cutoff: float | None = None, robust_cutoff: float = 3.0) -> OutlierSummary:
+        """Summarize the count outliers, by Cook's distance and, if available, by the robust residuals.
+
+        Printing the summary shows the number of genes with an outlier, and the samples with the most outliers.
+        See :func:`detect_outliers() <pydeseq2.outliers.detect_outliers>`.
+
+        Parameters
+        ----------
+        cooks_cutoff
+            Threshold on Cook's distance. Defaults to the 0.99 quantile of the :math:`F(p, m - p)` distribution, with
+            :math:`p` coefficients and :math:`m` samples, as in :meth:`cooks_outlier`.
+        robust_cutoff
+            Threshold on the absolute robust residuals, see :meth:`add_robust_residuals`.
+
+        Returns
+        -------
+        The summary.
+        """
+        return detect_outliers(self, cooks_cutoff, robust_cutoff)
+
+    def top_outlier_samples(self, n: int | None = None) -> pd.DataFrame:
+        """Return the samples with the most genes with an outlier.
+
+        See :meth:`OutlierSummary.top_samples() <pydeseq2.outliers.OutlierSummary.top_samples>`.
+
+        Parameters
+        ----------
+        n
+            Number of samples for each of Cook's distance and the robust residuals. If ``None``, all samples.
+
+        Returns
+        -------
+        One row per sample, as :attr:`OutlierSummary.per_sample <pydeseq2.outliers.OutlierSummary.per_sample>`.
+        """
+        return self.detect_outliers().top_samples(n)
+
+    def plot_counts(
+        self,
+        gene: str | int,
+        intgroup: str | list[str] | None = None,
+        normalized: bool = True,
+        log: bool = True,
+        pseudocount: float | None = None,
+        save_path: str | None = None,
+        ax: Axes | None = None,
+        **kwargs,
+    ) -> Axes:
+        """Plot the counts of one gene by group of samples.
+
+        Parameters
+        ----------
+        gene
+            Name or index of the gene.
+        intgroup
+            Variables of ``obs`` that define the groups (their combinations if more than one). Defaults to the
+            categorical variables of the design. A single numeric variable is plotted on the x axis.
+        normalized
+            Whether to plot normalized counts. Size factors are fitted first if needed.
+        log
+            Whether to log scale the y axis.
+        pseudocount
+            Added to the counts, by default 0.5 with a log scale, so that zeros are shown, and 0 otherwise.
+        save_path
+            The path where to save the plot.
+            If left None, the plot won't be saved.
+        ax
+            The axes to plot on.
+            If left None, a new figure is created.
+        **kwargs
+            Keyword arguments for the scatter plot.
+
+        Returns
+        -------
+        The axes.
+        """
+        index = gene_index(self, gene)
+        intgroup = resolve_intgroup(self, intgroup)
+        if normalized and "normed_counts" not in self.layers:
+            self.fit_size_factors(fit_type=self.size_factors_fit_type)
+        counts = (self.layers["normed_counts"] if normalized else np.asarray(self.X))[:, index]
+        if pseudocount is None:
+            pseudocount = 0.5 if log else 0.0
+        groups: np.ndarray | pd.Categorical
+        if len(intgroup) == 1 and pd.api.types.is_numeric_dtype(self.obs[intgroup[0]]):
+            groups = self.obs[intgroup[0]].to_numpy()
+        else:
+            groups = sample_groups(self.obs, intgroup)
+        ax = make_counts_plot(
+            counts + pseudocount,
+            groups,
+            title=str(self.var_names[index]),
+            xlabel=" : ".join(intgroup),
+            ylabel=("normalized count" if normalized else "count") + (f" + {pseudocount:g}" if pseudocount else ""),
+            log=log,
+            ax=ax,
+            **kwargs,
+        )
+        if save_path is not None:
+            ax.figure.savefig(save_path, bbox_inches="tight")
+        return ax
+
+    def plot_outlier_ecdf(
+        self,
+        kind: Literal["cooks", "robust"] = "cooks",
+        cutoff: float | None = None,
+        prob: float = 0.99,
+        n_label: int | None = None,
+        z_cutoff: float = 3.0,
+        max_label: int = 10,
+        ylim: tuple[float, float] = (0.95, 1.0),
+        labels: bool = True,
+        save_path: str | None = None,
+        ax: Axes | None = None,
+    ) -> Axes:
+        """Plot the ECDF across genes of Cook's distance or of the absolute robust residuals, one line per sample.
+
+        Zoomed in on the upper tail. When all samples are similar, the lines are close together. A sample with more
+        outlier counts has a heavier upper tail, so its line is shifted to the right at the top of the plot. The
+        fraction of genes to the right of the dashed cutoff is the fraction of genes in which the sample has an
+        outlier. The samples with the heaviest tails are colored and labeled, see
+        :func:`outlier_tail_quantiles() <pydeseq2.outliers.outlier_tail_quantiles>`, which returns the data of the
+        plot. If no sample stands out, none is labeled, and the title says so.
+        Cook's distance is large only for counts which are too large, while the robust residuals also find counts
+        which are too small (drop-outs).
+
+        Parameters
+        ----------
+        kind
+            ``"cooks"`` for Cook's distance, or ``"robust"`` for the absolute robust residuals (see
+            :meth:`add_robust_residuals`).
+        cutoff
+            The cutoff to draw, by default the one of :meth:`detect_outliers`.
+        prob
+            Quantile of the values of each sample used to rank samples.
+        n_label
+            Number of samples to label, those with the largest quantile. By default, the samples which stand out.
+        z_cutoff
+            For the automatic choice of the samples to label, the number of median absolute deviations of the log of
+            the quantile above the median.
+        max_label
+            For the automatic choice, the maximum number of samples to label.
+        ylim
+            Range of the ECDF shown.
+        labels
+            Whether to write the names of the labeled samples at the bottom right, in the color of their line.
+            Otherwise, a legend is shown.
+        save_path
+            The path where to save the plot.
+            If left None, the plot won't be saved.
+        ax
+            The axes to plot on.
+            If left None, a new figure is created.
+
+        Returns
+        -------
+        The axes.
+        """
+        info = outlier_tail_quantiles(self, kind, prob, n_label, z_cutoff, max_label)
+        if cutoff is None:
+            summary = self.detect_outliers()
+            cutoff = summary.cooks_cutoff if kind == "cooks" else summary.robust_cutoff
+        values = self.layers["cooks"] if kind == "cooks" else np.abs(self.layers["robust_pearson"])
+        ax = make_outlier_ecdf_plot(
+            values,
+            info,
+            cutoff=cast(float, cutoff),
+            xlabel="Cook's distance" if kind == "cooks" else "|robust residual|",
+            floor=1e-3 if kind == "cooks" else 1e-2,
+            xmin=1e-2 if kind == "cooks" else 1.0,
+            ylim=ylim,
+            labels=labels,
+            subtitle=(
+                f"no sample stands out (z-score above {z_cutoff:g})"
+                if n_label is None and not info["labeled"].any()
+                else None
+            ),
+            ax=ax,
+        )
+        if save_path is not None:
+            ax.figure.savefig(save_path, bbox_inches="tight")
+        return ax
+
+    def plot_outlier_gene(
+        self,
+        gene: str | int,
+        intgroup: str | list[str] | None = None,
+        k: float = 3.0,
+        facet_by: str | None = None,
+        nbins: int = 4,
+        save_path: str | None = None,
+        ax: Axes | None = None,
+    ) -> Axes | np.ndarray:
+        r"""Plot the counts of one gene with a robust estimate of the expected value of each group.
+
+        To see which counts differ from the others and by how much, e.g. for a gene with a large Cook's distance. The
+        fitted values of the model are not used, as an outlier pulls the fit toward itself. Instead, the center of each
+        group is a Huber M-estimator of location of :math:`\log_2(\textrm{normalized count} + 1)`, as in
+        :meth:`add_robust_residuals`, with a band of ``k`` scales around it. Counts outside the band are outliers, shown
+        in red and labeled with the sample and normalized count. The y axis is labeled in normalized counts on a log
+        scale. See :func:`robust_gene_fit() <pydeseq2.outliers.robust_gene_fit>`, which returns the data of the plot.
+
+        Parameters
+        ----------
+        gene
+            Name or index of the gene.
+        intgroup
+            Variables of ``obs`` that define the groups. Defaults to the categorical variables of the design.
+        k
+            Number of scales from the center of an outlier, and half-width of the band.
+        facet_by
+            Name of a numeric variable of ``obs``, such as a continuous variable of the design. If given, the center
+            and scale of each sample are from the robust fit of the design matrix, and the plot is split into panels
+            over ``nbins`` quantile bins of this variable. The line and band of each group in a panel are the means
+            over its samples, so they are approximate, while outliers are flagged by the fit of each sample.
+        nbins
+            Number of quantile bins of ``facet_by``.
+        save_path
+            The path where to save the plot.
+            If left None, the plot won't be saved.
+        ax
+            The axes to plot on, only without ``facet_by``.
+            If left None, a new figure is created.
+
+        Returns
+        -------
+        The axes, or with ``facet_by`` an array of axes, one per bin.
+        """
+        index = gene_index(self, gene)
+        data = robust_gene_fit(self, index, intgroup, k, facet_by, nbins)
+        title = str(self.var_names[index])
+        max_cooks, cutoff = max_eligible_cooks(self, index), self.detect_outliers().cooks_cutoff
+        if max_cooks > cutoff:
+            title += " (Cook's distance above cutoff)"
+        axes = make_outlier_gene_plot(data, k, title, facet_by=facet_by, ax=ax)
+        if save_path is not None:
+            np.ravel(axes)[0].figure.savefig(save_path, bbox_inches="tight")
+        return axes
 
     def _fit_parametric_dispersion_trend(self, vst: bool = False):
         r"""Fit the dispersion curve according to a parametric model.
@@ -1301,151 +1601,6 @@ class DeseqDataSet(ad.AnnData):
         low, high = np.nanquantile(fitted_counts.mean(axis=0), [0.95, 0.999])
         scale = (np.log2(high) - np.log2(low)) / (spline(np.arcsinh(high)) - spline(np.arcsinh(low)))
         return scale * (spline(np.arcsinh(normed_counts)) - spline(np.arcsinh(low))) + np.log2(low)
-
-    def _replace_outliers(self) -> None:
-        """Replace values that are filtered out (based on Cooks) with imputed values."""
-        # Check that cooks distances are available. If not, compute them.
-        if "cooks" not in self.layers:
-            self.calculate_cooks()
-
-        num_samples = self.n_obs
-        num_vars = self.obsm["design_matrix"].shape[1]
-
-        # Check whether cohorts have enough samples to allow refitting
-        self.obs["replaceable"] = n_or_more_replicates(self.obsm["design_matrix"], self.min_replicates).values
-
-        if self.obs["replaceable"].sum() == 0:
-            # No sample can be replaced. Set self.replaced to False and exit.
-            self.var["replaced"] = np.full(
-                self.n_vars,
-                False,
-            )
-            return
-
-        # Get positions of counts with cooks above threshold
-        cooks_cutoff = f.ppf(0.99, num_vars, num_samples - num_vars)
-        idx = self.layers["cooks"] > cooks_cutoff
-        self.var["replaced"] = idx.any(axis=0)
-
-        if sum(self.var["replaced"] > 0):
-            # Compute replacement counts: trimmed means * size_factors
-            counts_to_refit_X = np.array(self.X[:, self.var["replaced"]])
-
-            trim_base_mean = pd.DataFrame(
-                np.asarray(
-                    trimmed_mean(
-                        counts_to_refit_X / self.obs["size_factors"].to_numpy()[:, None],
-                        trim=0.2,
-                        axis=0,
-                    )
-                ),
-                index=self.var_names[self.var["replaced"]],
-            )
-
-            replacement_counts = (
-                pd.DataFrame(
-                    trim_base_mean.values * self.obs["size_factors"].values,
-                    index=self.var_names[self.var["replaced"]],
-                    columns=self.obs_names,
-                )
-                .astype(int)
-                .T
-            )
-
-            counts_to_refit_X[self.obs["replaceable"].to_numpy()[:, None] & idx[:, self.var["replaced"]]] = (
-                replacement_counts.values[self.obs["replaceable"].to_numpy()[:, None] & idx[:, self.var["replaced"]]]
-            )
-            self.layers["replace_counts"] = np.array(self.X)
-            self.layers["replace_counts"][:, self.var["replaced"]] = counts_to_refit_X
-
-    def _refit_without_outliers(
-        self,
-    ) -> None:
-        """Re-run the whole DESeq2 pipeline with replaced outliers."""
-        assert self.refit_cooks, "Trying to refit Cooks outliers but the 'refit_cooks' flag is set to False"
-
-        # Check that _replace_outliers() was previously run.
-        if "replaced" not in self.var:
-            self._replace_outliers()
-
-        # Only refit genes for which replacing outliers hasn't resulted in all zeroes
-        new_all_zeroes = (self.layers["replace_counts"][:, self.var["replaced"]] == 0).all(axis=0)
-
-        self.var["refitted"] = self.var["replaced"].copy()
-        # Only replace if genes are not all zeroes after outlier replacement
-        self.var.loc[self.var["refitted"], "refitted"] = ~new_all_zeroes
-
-        # Take into account new all-zero genes
-        if new_all_zeroes.sum() > 0:
-            self.var.loc[self.new_all_zeroes_genes, "_normed_means"] = 0
-            self.varm["LFC"].loc[self.new_all_zeroes_genes, :] = 0
-
-        if self.var["refitted"].sum() == 0:  # if no gene can be refitted, we can skip
-            return
-
-        if isinstance(self.new_all_zeroes_genes, pd.MultiIndex):
-            raise ValueError
-
-        counts_to_refit = self.counts_to_refit
-        sub_dds = DeseqDataSet(
-            counts=pd.DataFrame(
-                cast(np.ndarray, counts_to_refit.X),
-                index=counts_to_refit.obs_names,
-                columns=counts_to_refit.var_names,
-            ),
-            metadata=self.obs,
-            design=self.design,
-            min_mu=self.min_mu,
-            min_disp=self.min_disp,
-            max_disp=self.max_disp,
-            refit_cooks=self.refit_cooks,
-            min_replicates=self.min_replicates,
-            beta_tol=self.beta_tol,
-            inference=self.inference,
-            quiet=self.quiet,
-        )
-
-        # Use the same size factors
-        sub_dds.obs["size_factors"] = counts_to_refit.obs["size_factors"]
-        sub_dds.layers["normed_counts"] = sub_dds.X / sub_dds.obs["size_factors"].to_numpy()[:, None]
-
-        # Estimate gene-wise dispersions.
-        sub_dds.fit_genewise_dispersions()
-
-        # Compute trend dispersions.
-        # Note: the trend curve is not refitted.
-        sub_dds.uns["disp_function_type"] = self.uns["disp_function_type"]
-        if sub_dds.uns["disp_function_type"] == "parametric":
-            sub_dds.uns["trend_coeffs"] = self.uns["trend_coeffs"]
-        elif sub_dds.uns["disp_function_type"] == "mean":
-            sub_dds.uns["mean_disp"] = self.uns["mean_disp"]
-        elif sub_dds.uns["disp_function_type"] == "local":
-            sub_dds.uns["local_trend"] = self.uns["local_trend"]
-        sub_dds.var["_normed_means"] = sub_dds.layers["normed_counts"].mean(axis=0)
-        # Reshape in case there's a single gene to refit
-        sub_dds.var["fitted_dispersions"] = sub_dds.disp_function(sub_dds.var["_normed_means"])
-
-        # Estimate MAP dispersions.
-        # Note: the prior variance is not recomputed.
-        sub_dds.uns["_squared_logres"] = self.uns["_squared_logres"]
-        sub_dds.uns["prior_disp_var"] = self.uns["prior_disp_var"]
-
-        sub_dds.fit_MAP_dispersions()
-
-        # Estimate log-fold changes (in natural log scale)
-        sub_dds.fit_LFC()
-
-        # Replace values in main object
-        self.var.loc[self.var["refitted"], "_normed_means"] = sub_dds.var["_normed_means"]
-        self.varm["LFC"][self.var["refitted"]] = sub_dds.varm["LFC"]
-        self.var.loc[self.var["refitted"], "genewise_dispersions"] = sub_dds.var["genewise_dispersions"]
-        self.var.loc[self.var["refitted"], "fitted_dispersions"] = sub_dds.var["fitted_dispersions"]
-        self.var.loc[self.var["refitted"], "dispersions"] = sub_dds.var["dispersions"]
-
-        self.layers["replace_cooks"] = self.layers["cooks"].copy()
-
-        for col in np.where(self.var["refitted"])[0]:
-            self.layers["replace_cooks"][self.obs["replaceable"], col] = 0.0
 
     def _fit_iterate_size_factors(self, niter: int = 10, quant: float = 0.95) -> None:
         """

@@ -82,11 +82,6 @@ metadata = load_example_data(
 # - ``design``: a string representing a
 #   `formulaic <https://github.com/matthewwardrop/formulaic>`_ formula, or a design
 #   matrix (ndarray), that will be used to model the data.
-# - ``refit_cooks``: whether to refit cooks outliers – this is advised, in general.
-#
-# .. note::
-#   in the case of the provided synthetic data, there won't be any Cooks
-#   outliers.
 
 inference = DefaultInference(n_cpus=8)
 dds = DeseqDataSet(
@@ -94,7 +89,6 @@ dds = DeseqDataSet(
     metadata=metadata,
     design="~condition",  # compare samples based on the "condition"
     # column ("B" vs "A")
-    refit_cooks=True,
     inference=inference,
 )
 
@@ -157,14 +151,13 @@ dds.fit_LFC()
 dds.varm["LFC"]
 
 # %%
-# Calculate Cooks distances and refit
-# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-# Note that this step is optional.
+# Calculate Cooks distances
+# ^^^^^^^^^^^^^^^^^^^^^^^^^
+# Genes with a large Cook's distance for a sample (in a group of 3 or more
+# replicates) are flagged as outliers, and their p-values are set to NaN by
+# :class:`DeseqStats <pydeseq2.ds.DeseqStats>`.
 
 dds.calculate_cooks()
-if dds.refit_cooks:
-    # Replace outlier counts
-    dds.refit()
 
 # %%
 # Save everything

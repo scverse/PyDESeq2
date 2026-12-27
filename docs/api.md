@@ -9,6 +9,8 @@
 
    dds.DeseqDataSet
    ds.DeseqStats
+   cooks
+   outliers
    inference.Inference
    default_inference.DefaultInference
    datasets

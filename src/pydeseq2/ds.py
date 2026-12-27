@@ -184,15 +184,6 @@ class DeseqStats:
         # Initialize the inference object.
         self.inference = inference or DefaultInference(n_cpus=n_cpus)
 
-        # If the `refit_cooks` attribute of the dds object is True, check that outliers
-        # were actually refitted.
-        if self.dds.refit_cooks and "replaced" not in self.dds.var:
-            raise AttributeError(
-                "dds has 'refit_cooks' set to True but Cooks outliers have not been "
-                "refitted. Please run 'dds.refit()' first or set 'dds.refit_cooks' "
-                "to False."
-            )
-
     @property
     def variables(self):
         """Get the names of the variables used in the model definition."""
@@ -324,19 +315,13 @@ class DeseqStats:
         self.statistics: pd.Series = pd.Series(stats, index=self.dds.var_names)
         self.SE: pd.Series = pd.Series(se, index=self.dds.var_names)
 
-        # Account for possible all_zeroes due to outlier refitting in DESeqDataSet
-        if self.dds.refit_cooks and self.dds.var["replaced"].sum() > 0:
-            self.SE.loc[self.dds.new_all_zeroes_genes] = 0.0
-            self.statistics.loc[self.dds.new_all_zeroes_genes] = 0.0
-            self.p_values.loc[self.dds.new_all_zeroes_genes] = 1.0
-
     def run_likelihood_ratio_test(self) -> None:
         """Perform a likelihood ratio test of the design of ``dds`` against the reduced design.
 
         The reduced model is fitted with the dispersions of the full model, and the statistic, twice the difference of their log-likelihoods, is compared to a chi-squared distribution.
         """
         non_zero_idx = self.dds.non_zero_idx
-        counts = self._counts_with_replaced_outliers()
+        counts = np.asarray(self.dds.X[:, non_zero_idx], dtype=float)
         size_factors = self.dds.obs["size_factors"].to_numpy()
         disp = self.dds.var["dispersions"].to_numpy()[non_zero_idx]
 
@@ -368,15 +353,10 @@ class DeseqStats:
         self.statistics.iloc[non_zero_idx] = stats
         self.p_values.iloc[non_zero_idx] = chi2.sf(stats, df)
 
-        if self.dds.refit_cooks and self.dds.var["replaced"].sum() > 0:
-            self.statistics.loc[self.dds.new_all_zeroes_genes] = 0.0
-            self.p_values.loc[self.dds.new_all_zeroes_genes] = 1.0
-
     def lfc_shrink(self, coeff: str | None = None, adapt: bool = True) -> None:
         """LFC shrinkage with an apeGLM prior :cite:p:`DeseqStats-zhu2019heavy`.
 
         Shrinks LFCs using a heavy-tailed Cauchy prior, leaving p-values unchanged.
-        Genes that were refitted after outlier replacement are shrunk on their replaced counts, which DESeq2 only does with ``useReplaced=TRUE``.
 
         Parameters
         ----------
@@ -422,7 +402,7 @@ class DeseqStats:
         start = time.time()
         lfcs, inv_hessians, l_bfgs_b_converged_ = self.inference.lfc_shrink_nbinom_glm(
             design_matrix=design_matrix,
-            counts=self._counts_with_replaced_outliers(),
+            counts=np.asarray(self.dds.X[:, self.dds.non_zero_idx], dtype=float),
             size=size[self.dds.non_zero_idx],
             offset=offset,
             prior_no_shrink_scale=prior_no_shrink_scale,
@@ -450,9 +430,6 @@ class DeseqStats:
         valid_genes = self.dds.non_zero_genes[~nan_mask]
         self.LFC.loc[valid_genes, coeff] = new_lfc_values[~nan_mask]
         self.SE.loc[valid_genes] = new_se_values[~nan_mask]
-        if self.dds.refit_cooks and self.dds.var["replaced"].sum() > 0:
-            self.LFC.loc[self.dds.new_all_zeroes_genes, coeff] = 0.0
-            self.SE.loc[self.dds.new_all_zeroes_genes] = 0.0
 
         self._LFC_shrink_converged = pd.Series(
             pd.array([pd.NA] * len(self.dds.var_names), dtype="boolean"),
@@ -570,14 +547,6 @@ class DeseqStats:
             self.run_wald_test()
 
         self.p_values[self.dds.cooks_outlier() & (self.base_mean > 0)] = np.nan
-
-    def _counts_with_replaced_outliers(self) -> np.ndarray:
-        """Return the counts of the non-zero genes, with the replaced outliers of the genes that were refitted."""
-        counts = np.array(self.dds.X[:, self.dds.non_zero_idx], dtype=float)
-        if self.dds.refit_cooks and self.dds.var["replaced"].sum() > 0:
-            refitted = self.dds.non_zero_genes.get_indexer(self.dds.counts_to_refit.var_names)
-            counts[:, refitted] = self.dds.counts_to_refit.X
-        return counts
 
     def _fit_prior_var(self, coeff_idx: str, min_var: float = 1e-6, max_var: float = 400.0) -> float:
         """Estimate the prior variance of the apeGLM model.

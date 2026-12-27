@@ -15,3 +15,6 @@ in `/datasets/synthetic/`, respectively using `~condition` and `~condition + gro
 
 The files `r_test_res_local_curve.csv` and `r_local_vst.csv` of `single_factor` contain DESeq2’s `results` and blind `varianceStabilizingTransformation` outputs with `fitType="local"`.
 They come from DESeq2 v1.50.2.
+
+The file `multi_factor/r_test_res_outliers.csv` comes from DESeq2 v1.55.5 with `minReplicatesForReplace=Inf`, as outlier
+replacement was removed from DESeq2 in v1.55.6.
