@@ -8,6 +8,7 @@ from pydeseq2.datasets import load_example_data
 from pydeseq2.dds import DeseqDataSet
 from pydeseq2.ds import DeseqStats
 from pydeseq2.glm import irls_solver
+from pydeseq2.glm import wald_test
 
 
 def test_zero_genes():
@@ -653,3 +654,66 @@ def test_irls_fallback_zero_counts():
     _, mu, _, _ = irls_solver(counts, np.ones(20), design_matrix, disp=0.1, maxiter=1)
 
     assert (mu[:10] < 1e-3).all()
+
+
+@pytest.mark.parametrize("alt_hypothesis", ["greater", "less", "lessAbs", "greaterAbs", None])
+def test_wald_test_nan_lfc(alt_hypothesis):
+    """Test that NaN LFCs propagate to NaN Wald statistics and p-values for every alternative hypothesis."""
+    design_matrix = np.column_stack([np.ones(6), [0, 0, 0, 1, 1, 1]])
+    pval, stat, _ = wald_test(
+        design_matrix=design_matrix,
+        disp=0.1,
+        lfc=np.array([np.nan, np.nan]),
+        mu=np.full(6, 10.0),
+        ridge_factor=np.zeros((2, 2)),
+        contrast=np.array([0.0, 1.0]),
+        lfc_null=-0.5 if alt_hypothesis == "less" else 0.5,
+        alt_hypothesis=alt_hypothesis,
+    )
+    assert np.isnan(stat)
+    assert np.isnan(pval)
+
+
+@pytest.mark.parametrize("alt_hypothesis", ["greater", "less", "lessAbs"])
+def test_zero_gene_alt_hypothesis_nan_and_bh(alt_hypothesis):
+    """Test that all-zero genes remain NaN under one-sided/lessAbs hypotheses and do not affect BH padj."""
+    rng = np.random.default_rng(0)
+    counts = pd.DataFrame(
+        rng.negative_binomial(5, 0.05, (6, 20)),
+        index=[f"s{i}" for i in range(6)],
+        columns=[f"g{i}" for i in range(20)],
+    )
+    counts_with_zero = counts.copy()
+    counts_with_zero["g1"] = 0
+    counts_without_zero = counts.drop(columns=["g1"])
+    meta = pd.DataFrame({"condition": ["KO"] * 3 + ["WT"] * 3}, index=counts.index)
+
+    lfc_null = -1.0 if alt_hypothesis == "less" else 1.0
+    results = []
+    for df in (counts_with_zero, counts_without_zero):
+        dds = DeseqDataSet(
+            counts=df,
+            metadata=meta,
+            design="~condition",
+            fit_type="mean",
+            refit_cooks=False,
+            n_cpus=1,
+            quiet=True,
+        )
+        dds.deseq2()
+        ds = DeseqStats(
+            dds,
+            contrast=["condition", "WT", "KO"],
+            alt_hypothesis=alt_hypothesis,
+            lfc_null=lfc_null,
+            independent_filter=False,
+            cooks_filter=False,
+            n_cpus=1,
+            quiet=True,
+        )
+        ds.summary()
+        results.append(ds.results_df)
+
+    res_with_zero, res_without_zero = results
+    assert res_with_zero.loc["g1", ["log2FoldChange", "stat", "pvalue", "padj"]].isna().all()
+    pd.testing.assert_series_equal(res_with_zero["padj"].drop("g1"), res_without_zero["padj"])
