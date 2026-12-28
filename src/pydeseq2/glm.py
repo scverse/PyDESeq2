@@ -239,17 +239,17 @@ def wald_test(
     contrast_lfc = contrast @ lfc
 
     def greater(lfc_null):
-        stat = np.fmax((contrast_lfc - lfc_null) / wald_se, 0)
+        stat = np.maximum((contrast_lfc - lfc_null) / wald_se, 0)
         pval = norm.sf(stat)
         return stat, pval
 
     def less(lfc_null):
-        stat = np.fmin((contrast_lfc - lfc_null) / wald_se, 0)
+        stat = np.minimum((contrast_lfc - lfc_null) / wald_se, 0)
         pval = norm.sf(np.abs(stat))
         return stat, pval
 
     def greater_abs(lfc_null):
-        stat = np.sign(contrast_lfc) * np.fmax((np.abs(contrast_lfc) - lfc_null) / wald_se, 0)
+        stat = np.sign(contrast_lfc) * np.maximum((np.abs(contrast_lfc) - lfc_null) / wald_se, 0)
         pval = 2 * norm.sf(np.abs(stat))  # Only case where the test is two-tailed
         return stat, pval
 
