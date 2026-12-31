@@ -93,9 +93,15 @@ def lowess(features: np.ndarray, targets: np.ndarray, frac: float = 2.0 / 3.0, i
     w = (1 - w**3) ** 3
     yest = np.zeros(n)
     delta = np.ones(n)
+    scale = np.max(np.abs(targets), initial=0.0)
     for _ in range(iter):
         for i in range(n):
             weights = delta * w[:, i]
+            if not np.any(weights):
+                # The robustness weights zeroed the whole neighbourhood: fall back
+                # to the tricube weights rather than fitting with no data, which
+                # would return 0.
+                weights = w[:, i]
             b = np.array([np.sum(weights * targets), np.sum(weights * targets * features)])
             A = np.array(
                 [
@@ -107,9 +113,13 @@ def lowess(features: np.ndarray, targets: np.ndarray, frac: float = 2.0 / 3.0, i
             yest[i] = beta[0] + beta[1] * features[i]
 
         residuals = targets - yest
-        s = np.median(np.abs(residuals))
+        # Floor the median absolute residual at rounding-noise level. On an
+        # (almost) exact fit the residuals are floating-point noise, and
+        # dividing by their median would give weight 0 to points whose noise
+        # happens to be larger, moving the fit off the data.
+        s = max(np.median(np.abs(residuals)), 1e-12 * scale)
         if s == 0:
-            delta = (np.abs(residuals) > 0).astype(float)
+            delta = np.zeros(n)
         else:
             delta = np.clip(residuals / (6.0 * s), -1, 1)
         delta = (1 - delta**2) ** 2
