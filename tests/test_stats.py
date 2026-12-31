@@ -79,22 +79,14 @@ def test_local_regression():
 def test_lowess_exact_fit():
     features = np.linspace(0.1, 0.95, 50)
     targets = 3 - 7.5 * features
-    assert np.allclose(
-        lowess(features, targets, frac=0.1, iter=1), targets, atol=1e-6
-    )
-    assert np.allclose(
-        lowess(features, targets, frac=0.1, iter=5), targets, atol=1e-6
-    )
+    assert np.allclose(lowess(features, targets, frac=0.1, iter=1), targets, atol=1e-6)
+    assert np.allclose(lowess(features, targets, frac=0.1, iter=5), targets, atol=1e-6)
 
     for value in (0.0, 5.0):
         targets = np.full_like(features, value)
-        assert np.allclose(
-            lowess(features, targets, frac=0.2, iter=5), targets, atol=1e-6
-        )
+        assert np.allclose(lowess(features, targets, frac=0.2, iter=5), targets, atol=1e-6)
 
     features = np.linspace(0, 1, 50)
     targets = 2 * features
     targets[::10] += 5
-    assert np.allclose(
-        lowess(features, targets, frac=0.3, iter=5), 2 * features, atol=1e-6
-    )
+    assert np.allclose(lowess(features, targets, frac=0.3, iter=5), 2 * features, atol=1e-6)
